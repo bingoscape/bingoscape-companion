@@ -32,6 +32,7 @@ final class FakeHttp implements Interceptor {
     private String retryAfter;
     private IOException failure;
     // Answers for one path, used in order before the default answer
+    private java.util.function.Function<Request, Object[]> responder;
     private final Map<String, Deque<int[]>> queuedStatus = new HashMap<>();
     private final Map<String, Deque<String>> queuedBody = new HashMap<>();
 
@@ -46,6 +47,12 @@ final class FakeHttp implements Interceptor {
     synchronized FakeHttp enqueue(String path, int status, String body) {
         queuedStatus.computeIfAbsent(path, p -> new ArrayDeque<>()).add(new int[]{status});
         queuedBody.computeIfAbsent(path, p -> new ArrayDeque<>()).add(body);
+        return this;
+    }
+
+    /** Answers requests it returns non-null for ({status, body}) before anything queued. */
+    synchronized FakeHttp responder(java.util.function.Function<Request, Object[]> responder) {
+        this.responder = responder;
         return this;
     }
 
@@ -105,7 +112,11 @@ final class FakeHttp implements Interceptor {
         int answerStatus = status;
         String answerBody = body;
         Deque<int[]> statuses = queuedStatus.get(request.url().encodedPath());
-        if (statuses != null && !statuses.isEmpty()) {
+        Object[] custom = responder == null ? null : responder.apply(request);
+        if (custom != null) {
+            answerStatus = (Integer) custom[0];
+            answerBody = (String) custom[1];
+        } else if (statuses != null && !statuses.isEmpty()) {
             answerStatus = statuses.poll()[0];
             answerBody = queuedBody.get(request.url().encodedPath()).poll();
         }
