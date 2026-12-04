@@ -34,7 +34,9 @@ import org.bingoscape.board.BoardState;
 import org.bingoscape.board.ScreenshotPreviewDialog;
 import org.bingoscape.notifications.BoardNotifications;
 import org.bingoscape.notifications.Notification;
+import org.bingoscape.services.ApiKeys;
 import org.bingoscape.services.BingoScapeApiService;
+import org.bingoscape.ui.ConnectionStatus;
 import org.bingoscape.services.TileImageCache;
 
 import java.time.temporal.ChronoUnit;
@@ -169,6 +171,10 @@ public class BingoScapePlugin extends Plugin {
     @Getter
     private volatile Bingo currentBingo;
     private boolean isLoggedIn;
+    // Who the API key belongs to, or why there is no connection; shown in the panel
+    private volatile ConnectionStatus connectionStatus = ConnectionStatus.checking();
+    // Bumped on every connect(), so answers of an older key are ignored
+    private final java.util.concurrent.atomic.AtomicInteger connectGeneration = new java.util.concurrent.atomic.AtomicInteger();
     // Event, bingo and team the team drop feed is baselined for
     private volatile String teamDropScope = "";
     // Event and team the shown bingo was last loaded for; a board of another team is never diffed against it
@@ -181,7 +187,7 @@ public class BingoScapePlugin extends Plugin {
         final BufferedImage icon = ImageUtil.loadImageResource(getClass(), ICON_PATH);
 
         // Create and initialize the side panel
-        panel = new BingoScapePanel(this);
+        panel = new BingoScapePanel(this, executor);
         navButton = NavigationButton.builder()
                 .tooltip("BingoScape")
                 .icon(icon)
@@ -208,36 +214,116 @@ public class BingoScapePlugin extends Plugin {
         });
         updateTeamDropPolling(false);
 
-        // Load all events and handle pinned bingo
-        if (hasApiKey()) {
-            String pinnedBingoId = config.pinnedBingoId();
-            apiService.fetchEvents(
-                events -> {
-                    activeEvents.clear();
-                    activeEvents.addAll(events);
-                    sortEvents(activeEvents);
-                    panel.updateEventsList(activeEvents);
+        connect();
+    }
 
-                    // If there's a pinned bingo, find and select its event
-                    if (!pinnedBingoId.isEmpty()) {
-                        UUID pinnedId = UUID.fromString(pinnedBingoId);
-                        for (EventData event : events) {
-                            if (event.getBingos().stream().anyMatch(b -> b.getId().equals(pinnedId))) {
-                                // Found the event with pinned bingo, select it and load the bingo
-                                setEventDetails(event);
-                                apiService.refreshBingoBoard(
-                                    pinnedId,
-                                    bingo -> selectBingo(bingo),
-                                    error -> log.error("Failed to load pinned bingo: " + error)
-                                );
-                                break;
-                            }
-                        }
-                    }
-                },
-                error -> log.error("Failed to load events: " + error)
-            );
+    /**
+     * Checks the API key with BingoScape, shows who it belongs to (or why it does not work) and loads the
+     * events. Runs on startup, when the key or server settings change, and from the panel's reload button.
+     */
+    public void connect() {
+        int generation = connectGeneration.incrementAndGet();
+        if (!hasApiKey()) {
+            setConnectionStatus(ConnectionStatus.notConfigured());
+            clearEvents();
+            return;
         }
+
+        setConnectionStatus(ConnectionStatus.checking());
+        apiService.verifyKey(
+            auth -> {
+                if (generation != connectGeneration.get()) {
+                    return;
+                }
+                setConnectionStatus(ConnectionStatus.connected(auth.getUser()));
+                loadEvents(generation);
+            },
+            error -> {
+                if (generation != connectGeneration.get()) {
+                    return;
+                }
+                log.warn("BingoScape connection failed ({}): {}", error.getCode(), error.getMessage());
+                ConnectionStatus status = ConnectionStatus.fromError(error);
+                setConnectionStatus(status);
+                // A network problem keeps the events already shown; a bad key or server cannot load any
+                if (status.getState() != ConnectionStatus.State.UNREACHABLE) {
+                    clearEvents();
+                }
+                showErrorMessage(error.getMessage());
+            }
+        );
+    }
+
+    private void loadEvents(int generation) {
+        String pinnedBingoId = config.pinnedBingoId();
+        apiService.fetchEvents(
+            events -> {
+                if (generation != connectGeneration.get()) {
+                    return;
+                }
+                activeEvents.clear();
+                activeEvents.addAll(events);
+                sortEvents(activeEvents);
+                panel.updateEventsList(activeEvents);
+                selectPinnedBingo(pinnedBingoId, events);
+            },
+            error -> {
+                log.warn("Failed to load events ({}): {}", error.getCode(), error.getMessage());
+                if (error.isKeyRejected()) {
+                    setConnectionStatus(ConnectionStatus.fromError(error));
+                }
+                showErrorMessage(error.getMessage());
+            }
+        );
+    }
+
+    /** Loads the pinned bingo, if any. A pin that is not a valid id is dropped. */
+    private void selectPinnedBingo(String pinnedBingoId, List<EventData> events) {
+        if (pinnedBingoId == null || pinnedBingoId.isEmpty()) {
+            return;
+        }
+        UUID pinnedId;
+        try {
+            pinnedId = UUID.fromString(pinnedBingoId);
+        } catch (IllegalArgumentException e) {
+            log.warn("Ignoring invalid pinned bingo id {}", pinnedBingoId);
+            unpinBingo();
+            return;
+        }
+        for (EventData event : events) {
+            if (event.getBingos() != null && event.getBingos().stream().anyMatch(b -> pinnedId.equals(b.getId()))) {
+                setEventDetails(event);
+                apiService.refreshBingoBoard(
+                    pinnedId,
+                    this::selectBingo,
+                    error -> log.warn("Failed to load pinned bingo: {}", error.getMessage())
+                );
+                break;
+            }
+        }
+    }
+
+    private void clearEvents() {
+        activeEvents.clear();
+        currentEvent = null;
+        panel.updateEventsList(activeEvents);
+        panel.updateEventDetails(null);
+    }
+
+    private void setConnectionStatus(ConnectionStatus status) {
+        connectionStatus = status;
+        refreshConnectionPanel();
+    }
+
+    /** Re-renders the status line: team of the selected event and the account warning may have changed. */
+    private void refreshConnectionPanel() {
+        EventData event = currentEvent;
+        String teamName = event == null || event.getUserTeam() == null ? null : event.getUserTeam().getName();
+        ConnectionStatus status = connectionStatus;
+        clientThread.invokeLater(() -> {
+            String warning = status.accountWarning(isLoggedIn ? getAccountName() : null);
+            panel.updateConnection(status, teamName, warning);
+        });
     }
 
     @Override
@@ -274,8 +360,26 @@ public class BingoScapePlugin extends Plugin {
         }
 
         switch (event.getKey()) {
-            case "apiKey":
+            case "apiKey": {
+                String key = config.apiKey();
+                String trimmed = ApiKeys.normalize(key);
+                if (!trimmed.equals(key)) {
+                    // Saving the trimmed key fires another change, which connects
+                    config.apiKey(trimmed);
+                    return;
+                }
+                if (!ApiKeys.looksLikeKey(trimmed)) {
+                    showErrorMessage("That does not look like a BingoScape API key (they start with "
+                            + ApiKeys.PREFIX + "). Copy it again from bingoscape.org (Profile > RuneLite).");
+                }
                 updateTeamDropPolling(true);
+                connect();
+                return;
+            }
+            case "apiBaseUrl":
+            case "allowCustomServer":
+                updateTeamDropPolling(true);
+                connect();
                 return;
             case "showToastNotifications":
             case "showTeamDropNotifications":
@@ -329,8 +433,10 @@ public class BingoScapePlugin extends Plugin {
             if (hasApiKey()) {
                 fetchActiveEvents();
             }
+            refreshConnectionPanel();
         } else if (gameStateChanged.getGameState() == GameState.LOGIN_SCREEN) {
             isLoggedIn = false;
+            refreshConnectionPanel();
         }
     }
 
@@ -346,7 +452,12 @@ public class BingoScapePlugin extends Plugin {
                 sortEvents(activeEvents);
                 panel.updateEventsList(activeEvents);
             },
-            error -> showErrorMessage(error.getMessage())
+            error -> {
+                if (error.isKeyRejected()) {
+                    setConnectionStatus(ConnectionStatus.fromError(error));
+                }
+                showErrorMessage(error.getMessage());
+            }
         );
     }
 
@@ -402,6 +513,7 @@ public class BingoScapePlugin extends Plugin {
     public void setEventDetails(EventData eventData) {
         currentEvent = eventData;
         panel.updateEventDetails(eventData);
+        refreshConnectionPanel();
 
         Bingo bingo = pickBingo(eventData);
         if (bingo != null) {
@@ -571,20 +683,30 @@ public class BingoScapePlugin extends Plugin {
     }
 
     /**
-     * Submits a tile completion automatically with metadata.
-     * Used by the auto-submission handler to include context about the drop.
+     * Submits a tile completion automatically with metadata and tells the player how it went: approved,
+     * waiting for review (and why), or failed.
      */
-    public void submitTileAutomaticWithMetadata(UUID tileId, byte[] screenshotBytes, AutoSubmissionMetadata metadata) {
+    public void submitTileAutomaticWithMetadata(UUID tileId, byte[] screenshotBytes, AutoSubmissionMetadata metadata,
+                                                String itemName) {
         apiService.submitTileAutomatic(
             tileId,
             screenshotBytes,
             metadata,
             result -> {
-                log.info("Auto-submission successful for tile {}", tileId);
+                log.info("Auto-submission for tile {}: approved={}, reason={}, duplicate={}", tileId,
+                        result.isAutoApproved(), result.getAutoMatchReason(), result.isDuplicate());
                 updateCurrentBingoAndPanel(result.getBingo());
+                if (config.showAutoSubmitNotifications() && !result.isDuplicate()) {
+                    showSuccessMessage(AutoSubmissionMessages.forResult(itemName, result));
+                }
             },
             error -> {
-                log.error("Auto-submission failed (HTTP {}): {}", error.getStatusCode(), error.getMessage());
+                log.warn("Auto-submission failed (HTTP {}, {}): {}", error.getStatusCode(), error.getCode(), error.getMessage());
+                // Failures are always shown: the player would otherwise think the drop was submitted
+                showErrorMessage(AutoSubmissionMessages.forFailure(itemName, error));
+                if (error.isKeyRejected()) {
+                    setConnectionStatus(ConnectionStatus.fromError(error));
+                }
                 if (error.isLocked()) {
                     // Reloading marks the bingo locked locally, which stops further auto-submission attempts
                     refreshBingoBoard();
@@ -760,7 +882,7 @@ public class BingoScapePlugin extends Plugin {
     }
 
     private boolean hasApiKey() {
-        return config.apiKey() != null && !config.apiKey().isEmpty();
+        return !ApiKeys.normalize(config.apiKey()).isEmpty();
     }
 
     public void pinBingo(UUID bingoId) {
@@ -773,6 +895,19 @@ public class BingoScapePlugin extends Plugin {
 
     public BingoScapePanel getPanel() {
         return panel;
+    }
+
+    /**
+     * The RuneLite account hash of the logged-in account as text, or null when not logged in. Client thread.
+     */
+    public String getAccountHash() {
+        long hash = client.getAccountHash();
+        return hash == -1 ? null : String.valueOf(hash);
+    }
+
+    /** The current game tick, used to identify a drop. Client thread. */
+    public int getTickCount() {
+        return client.getTickCount();
     }
 
     /**

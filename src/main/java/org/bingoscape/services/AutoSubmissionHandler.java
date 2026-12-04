@@ -181,6 +181,18 @@ public class AutoSubmissionHandler {
             log.debug("Failed to capture location metadata", e);
         }
 
+        // Account hash and tick identify this drop, so the server keeps one submission even if it is sent twice
+        String accountHash = null;
+        int tick = 0;
+        try {
+            accountHash = plugin.getAccountHash();
+            tick = plugin.getTickCount();
+        } catch (Exception e) {
+            log.debug("Failed to read the account hash", e);
+        }
+        String clientEventId = ClientEventIds.forDrop(accountHash == null ? -1 : Long.parseLong(accountHash),
+                tileId, itemId, tick);
+
         // Build metadata
         AutoSubmissionMetadata metadata = AutoSubmissionMetadata.builder()
                 .itemId(itemId)
@@ -189,6 +201,8 @@ public class AutoSubmissionHandler {
                 .npcId(npcId)
                 .sourceType(sourceType)
                 .accountName(getAccountName())
+                .accountHash(accountHash)
+                .clientEventId(clientEventId)
                 .worldX(worldX)
                 .worldY(worldY)
                 .plane(plane)
@@ -204,13 +218,8 @@ public class AutoSubmissionHandler {
                 return;
             }
 
-            // Submit to API with metadata
-            plugin.submitTileAutomaticWithMetadata(tileId, screenshotBytes, metadata);
-
-            // Log success in chatbox (use pre-fetched item name from client thread)
-            if (config.showAutoSubmitNotifications()) {
-                showChatMessage(String.format("Tile auto-submitted for %s", itemName));
-            }
+            // Submit to API with metadata; the plugin reports the outcome in chat
+            plugin.submitTileAutomaticWithMetadata(tileId, screenshotBytes, metadata, itemName);
         });
     }
 

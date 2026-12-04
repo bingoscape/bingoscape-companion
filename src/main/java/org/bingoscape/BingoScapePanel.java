@@ -12,6 +12,7 @@ import org.bingoscape.models.EventData;
 import org.bingoscape.models.Role;
 import org.bingoscape.models.TeamMember;
 import org.bingoscape.ui.BingoTheme;
+import org.bingoscape.ui.ConnectionStatus;
 import org.bingoscape.ui.TileStatusStyle;
 import org.bingoscape.ui.components.CardPanel;
 import org.bingoscape.ui.components.FlatButton;
@@ -44,7 +45,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 /**
@@ -58,7 +58,6 @@ public class BingoScapePanel extends PluginPanel {
     private static final int TITLE_WITH_PILL_WIDTH = TEXT_WIDTH - 70;
     private static final int SHOT_ICON = 12;
     private static final int RELOAD_FALLBACK_MS = 10_000;
-    private static final String NO_EVENTS_TEXT = "No active events found";
     private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("MMM dd, yyyy");
 
     private final BingoScapePlugin plugin;
@@ -68,7 +67,13 @@ public class BingoScapePanel extends PluginPanel {
     private final JComboBox<Bingo> bingoSelector = new JComboBox<>();
     private final FlatButton reloadEventsButton;
     private final JLabel loadingLabel = new JLabel("Loading...");
-    private final JLabel noEventsLabel = new JLabel(NO_EVENTS_TEXT);
+    private final JLabel noEventsLabel = new JLabel();
+    private final JLabel connectionHeadline = new JLabel();
+    private final JLabel connectionDetail = new JLabel();
+    private final JLabel accountWarningLabel = new JLabel();
+    private final JPanel connectionSection = new JPanel();
+    // What the empty event list says; follows the connection status
+    private String emptyEventsText = ConnectionStatus.checking().emptyEventsMessage();
     private final CardPanel eventCard = new CardPanel();
     private final JPanel boardSection = new JPanel();
     private final CardPanel boardCard = new CardPanel();
@@ -80,10 +85,10 @@ public class BingoScapePanel extends PluginPanel {
     private boolean suppressBingoSelection;
     private BingoBoardWindow bingoBoardWindow;
 
-    public BingoScapePanel(BingoScapePlugin plugin) {
+    public BingoScapePanel(BingoScapePlugin plugin, ScheduledExecutorService executor) {
         super();
         this.plugin = plugin;
-        this.executor = Executors.newSingleThreadScheduledExecutor();
+        this.executor = executor;
 
         setLayout(new BorderLayout());
         setBorder(new EmptyBorder(BORDER_SPACING, BORDER_SPACING, BORDER_SPACING, BORDER_SPACING));
@@ -97,6 +102,8 @@ public class BingoScapePanel extends PluginPanel {
         reloadEventsButton = createReloadEventsButton();
 
         content.add(createHeader());
+        setupConnectionSection();
+        content.add(connectionSection);
         content.add(sectionLabel("Event"));
         configureEventSelector();
         content.add(fullWidth(eventSelector));
@@ -141,6 +148,34 @@ public class BingoScapePanel extends PluginPanel {
         header.add(actions, BorderLayout.EAST);
 
         return fullWidth(header);
+    }
+
+    private void setupConnectionSection() {
+        connectionSection.setLayout(new BoxLayout(connectionSection, BoxLayout.Y_AXIS));
+        connectionSection.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        connectionSection.setAlignmentX(Component.LEFT_ALIGNMENT);
+        connectionSection.setBorder(new EmptyBorder(GAP, 0, 0, 0));
+        for (JLabel label : new JLabel[]{connectionHeadline, connectionDetail, accountWarningLabel}) {
+            label.setFont(FontManager.getRunescapeSmallFont());
+            label.setAlignmentX(Component.LEFT_ALIGNMENT);
+            connectionSection.add(label);
+        }
+        connectionHeadline.setFont(FontManager.getRunescapeBoldFont());
+        connectionDetail.setForeground(BingoTheme.MUTED);
+        accountWarningLabel.setForeground(BingoTheme.PROGRESS_PARTIAL);
+        applyConnection(ConnectionStatus.checking(), null, null);
+    }
+
+    private void applyConnection(ConnectionStatus status, String teamName, String accountWarning) {
+        connectionHeadline.setText(html(status.headline(teamName)));
+        connectionHeadline.setForeground(status.isProblem() ? BingoTheme.PROGRESS_PARTIAL : BingoTheme.PROGRESS_COMPLETE);
+        String detail = status.detail();
+        connectionDetail.setText(html(detail));
+        connectionDetail.setVisible(detail != null);
+        accountWarningLabel.setText(html(accountWarning));
+        accountWarningLabel.setVisible(accountWarning != null);
+        emptyEventsText = status.emptyEventsMessage();
+        noEventsLabel.setText(html(emptyEventsText));
     }
 
     private void setupBoardSection() {
@@ -200,8 +235,8 @@ public class BingoScapePanel extends PluginPanel {
         button.addActionListener(e -> {
             button.setEnabled(false);
             loadingLabel.setVisible(true);
-            plugin.fetchActiveEvents();
-            // fetchActiveEvents only calls back on success; don't leave the button disabled on errors
+            plugin.connect();
+            // Fallback in case no answer comes back at all
             Timer fallback = new Timer(RELOAD_FALLBACK_MS, evt -> {
                 button.setEnabled(true);
                 loadingLabel.setVisible(false);
@@ -285,10 +320,9 @@ public class BingoScapePanel extends PluginPanel {
     }
 
     /**
-     * Stops the panel's worker thread. Called when the plugin shuts down.
+     * Closes the board window. Called when the plugin shuts down (the executor belongs to RuneLite).
      */
     public void shutdown() {
-        executor.shutdownNow();
         disposeBoardWindow();
     }
 
@@ -316,6 +350,22 @@ public class BingoScapePanel extends PluginPanel {
         SwingUtilities.invokeLater(() -> {
             bingoSelector.repaint();
             updatePinButton();
+        });
+    }
+
+    /**
+     * Shows who the plugin is connected as, or why it is not connected.
+     *
+     * @param teamName       the player's team in the selected event, may be null
+     * @param accountWarning shown when the game account is not the profile RSN, may be null
+     */
+    public void updateConnection(ConnectionStatus status, String teamName, String accountWarning) {
+        SwingUtilities.invokeLater(() -> {
+            applyConnection(status, teamName, accountWarning);
+            reloadEventsButton.setEnabled(true);
+            loadingLabel.setVisible(false);
+            revalidate();
+            repaint();
         });
     }
 
@@ -754,6 +804,10 @@ public class BingoScapePanel extends PluginPanel {
         panel.add(number, BorderLayout.CENTER);
         panel.add(label, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private static String html(String text) {
+        return text == null ? "" : "<html><body style='width:" + TEXT_WIDTH + "px'>" + escape(text) + "</body></html>";
     }
 
     private static JLabel wrappedLabel(String text, Font font, Color color) {
