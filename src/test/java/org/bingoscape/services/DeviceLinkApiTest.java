@@ -207,8 +207,10 @@ public class DeviceLinkApiTest {
     @Test
     public void concurrentExpiredRequestsRefreshOnlyOnce() throws Exception {
         linked();
-        server.enqueue(EVENTS_PATH, 401, "{\"code\":\"token_expired\"}");
-        server.enqueue(EVENTS_PATH, 401, "{\"code\":\"token_expired\"}");
+        // Every request with the old access token is told it expired
+        server.responder(request -> EVENTS_PATH.equals(request.url().encodedPath())
+                && "Bearer bsa_old".equals(request.header("Authorization"))
+                ? new Object[]{401, "{\"code\":\"token_expired\"}"} : null);
         server.enqueue(REFRESH_PATH, 200, TOKENS);
         server.enqueue(REFRESH_PATH, 400, "{\"error\":\"invalid_grant\"}");
         server.respond(200, "[]");

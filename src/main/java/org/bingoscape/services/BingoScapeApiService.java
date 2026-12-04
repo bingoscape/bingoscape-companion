@@ -594,8 +594,14 @@ public class BingoScapeApiService {
      */
     private void handleRejectedToken(String usedToken, ApiError error, boolean mayRefresh, Consumer<String> retry,
                                      Consumer<ApiError> onError) {
-        if (ApiError.CODE_TOKEN_EXPIRED.equals(error.getCode()) && mayRefresh) {
-            afterRefresh(usedToken, retry, onError);
+        if (ApiError.CODE_TOKEN_EXPIRED.equals(error.getCode())) {
+            if (mayRefresh) {
+                afterRefresh(usedToken, retry, onError);
+            } else {
+                // A token just issued is already expired (clock trouble): fail this request, keep the link
+                onError.accept(new ApiError(401, ApiError.CODE_TOKEN_EXPIRED,
+                        "BingoScape did not accept the renewed login. Try again in a moment.", -1));
+            }
             return;
         }
         log.warn("BingoScape refused the access token ({}); the link has ended", error.getCode());
