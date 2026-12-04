@@ -1,10 +1,29 @@
 package org.bingoscape.services;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import lombok.extern.slf4j.Slf4j;
-import okhttp3.*;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.bingoscape.BingoScapeConfig;
-import org.bingoscape.models.*;
+import org.bingoscape.PluginVersion;
+import org.bingoscape.models.ApiError;
+import org.bingoscape.models.AuthResult;
+import org.bingoscape.models.AutoSubmissionMetadata;
+import org.bingoscape.models.AutoSubmissionResult;
+import org.bingoscape.models.Bingo;
+import org.bingoscape.models.EventData;
+import org.bingoscape.models.TeamCompletionsResponse;
+import org.bingoscape.models.TeamDropsResponse;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -13,13 +32,22 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
+/**
+ * Talks to the BingoScape RuneLite API. Every call goes through {@link #send}: it only sends the key to a
+ * trusted server ({@link ServerTrust}), adds the key and the plugin version header, and turns every failure
+ * (network, HTTP status, unreadable body) into an {@link ApiError} with a message for the player.
+ */
 @Slf4j
 @Singleton
 public class BingoScapeApiService {
+    /** Header carrying the plugin version; the server records it on the key. */
+    public static final String PLUGIN_VERSION_HEADER = "X-BingoScape-Plugin";
+
     private static final MediaType MEDIA_TYPE_PNG = MediaType.parse("image/png");
-    private static final int HTTP_NOT_MODIFIED = 304;
     private static final MediaType MEDIA_TYPE_JSON = MediaType.parse("application/json");
+    private static final int HTTP_NOT_MODIFIED = 304;
 
     private final OkHttpClient httpClient;
     private final Gson gson;
@@ -33,41 +61,36 @@ public class BingoScapeApiService {
         this.config = config;
     }
 
+    // ---------------------------------------------------------------- calls
+
+    /**
+     * Asks the server who the configured key belongs to ({@code POST /api/runelite/auth}). A refused key
+     * calls {@code onError} with the reason as code (key_unknown, key_revoked, key_expired).
+     */
+    public void verifyKey(Consumer<AuthResult> onSuccess, Consumer<ApiError> onError) {
+        JsonObject body = new JsonObject();
+        body.addProperty("apiKey", apiKey());
+        Request.Builder request = new Request.Builder()
+                .post(RequestBody.create(MEDIA_TYPE_JSON, gson.toJson(body)));
+        send("/api/runelite/auth", request, "verify key", json -> {
+            AuthResult result = gson.fromJson(json, AuthResult.class);
+            if (result != null && !result.isValid()) {
+                throw new KeyRejected(result.getReason());
+            }
+            return result;
+        }, onSuccess, onError);
+    }
+
     public void fetchActiveEvents(Consumer<List<EventData>> onSuccess, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
-            return;
-        }
+        fetchEvents(onSuccess, onError);
+    }
 
-        String apiUrl = config.apiBaseUrl() + "/api/runelite/events";
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Authorization", "Bearer " + config.apiKey())
-                .build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(Call call, IOException e) {
-                log.error("Failed to fetch events", e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to fetch events: " + e.getMessage()));
-            }
-
-            @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
-                    if (!response.isSuccessful() || responseBody == null) {
-                        String error = "Unsuccessful response: " + response;
-                        log.error(error);
-                        onError.accept(new ApiError(response.code(), error));
-                        return;
-                    }
-
-                    String jsonData = responseBody.string();
-                    EventData[] eventsResponse = gson.fromJson(jsonData, EventData[].class);
-                    onSuccess.accept(Arrays.asList(eventsResponse));
-                }
-            }
-        });
+    public void fetchEvents(Consumer<List<EventData>> onSuccess, Consumer<ApiError> onError) {
+        send("/api/runelite/events", new Request.Builder(), "events",
+                json -> {
+                    EventData[] events = gson.fromJson(json, EventData[].class);
+                    return events == null ? null : Arrays.asList(events);
+                }, onSuccess, onError);
     }
 
     /**
@@ -87,67 +110,12 @@ public class BingoScapeApiService {
 
     private <T> void fetchFeed(String path, String label, String cursor, int limit, Class<T> type,
                                Consumer<T> onSuccess, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
-            return;
-        }
-
-        HttpUrl base = HttpUrl.parse(config.apiBaseUrl() + path);
-        if (base == null) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "Invalid API base URL"));
-            return;
-        }
-        HttpUrl.Builder url = base.newBuilder().addQueryParameter("limit", String.valueOf(limit));
-        if (cursor != null) {
-            url.addQueryParameter("since", cursor);
-        }
-        Request request = new Request.Builder()
-                .url(url.build())
-                .header("Authorization", "Bearer " + config.apiKey())
-                .build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(Call call, IOException e) {
-                log.debug("Failed to fetch {}", label, e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to fetch " + label + ": " + e.getMessage()));
+        send(path, url -> {
+            url.addQueryParameter("limit", String.valueOf(limit));
+            if (cursor != null) {
+                url.addQueryParameter("since", cursor);
             }
-
-            @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
-                    if (!response.isSuccessful() || responseBody == null) {
-                        onError.accept(new ApiError(response.code(), "Unsuccessful response: " + response,
-                                parseRetryAfter(response.header("Retry-After"))));
-                        return;
-                    }
-
-                    T parsed;
-                    try {
-                        parsed = gson.fromJson(responseBody.string(), type);
-                    } catch (RuntimeException e) {
-                        onError.accept(new ApiError(response.code(), "Invalid " + label + " response: " + e.getMessage()));
-                        return;
-                    }
-                    if (parsed == null) {
-                        onError.accept(new ApiError(response.code(), "Empty " + label + " response"));
-                        return;
-                    }
-                    onSuccess.accept(parsed);
-                }
-            }
-        });
-    }
-
-    static long parseRetryAfter(String header) {
-        if (header == null) {
-            return -1;
-        }
-        try {
-            return Math.max(0, Long.parseLong(header.trim()));
-        } catch (NumberFormatException e) {
-            return -1; // HTTP-date form is not supported
-        }
+        }, new Request.Builder(), label, json -> gson.fromJson(json, type), onSuccess, onError, response -> false);
     }
 
     /**
@@ -167,205 +135,194 @@ public class BingoScapeApiService {
      */
     public void refreshBingoBoard(UUID bingoId, Bingo current, String teamScope, Consumer<Bingo> onSuccess,
                                   Runnable onNotModified, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
-            return;
-        }
-
-        String scope = BoardEtags.scopeOf(config.apiBaseUrl(), config.apiKey(), teamScope);
+        String scope = BoardEtags.scopeOf(config.apiBaseUrl(), apiKey(), teamScope);
         String etag = boardEtags.etagFor(bingoId, scope, current);
 
-        String apiUrl = config.apiBaseUrl() + "/api/runelite/bingos/" + bingoId;
-        Request.Builder builder = new Request.Builder()
-                .url(apiUrl)
-                .header("Authorization", "Bearer " + config.apiKey());
+        Request.Builder request = new Request.Builder();
         if (etag != null) {
-            builder.header("If-None-Match", etag);
+            request.header("If-None-Match", etag);
         }
-        Request request = builder.build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(Call call, IOException e) {
-                log.error("Failed to refresh bingo board", e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to refresh bingo board: " + e.getMessage()));
-            }
-
-            @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
+        String[] responseEtag = new String[1];
+        send("/api/runelite/bingos/" + bingoId, null, request, "bingo board",
+                json -> gson.fromJson(json, Bingo.class),
+                bingo -> {
+                    boardEtags.store(bingoId, scope, responseEtag[0], bingo);
+                    onSuccess.accept(bingo);
+                },
+                onError,
+                response -> {
+                    responseEtag[0] = response.header("ETag");
                     if (response.code() == HTTP_NOT_MODIFIED && etag != null) {
                         if (onNotModified != null) {
                             onNotModified.run();
                         }
-                        return;
+                        return true;
                     }
-                    if (!response.isSuccessful() || responseBody == null) {
-                        String error = "Unsuccessful response when refreshing bingo: " + response;
-                        log.error(error);
-                        onError.accept(new ApiError(response.code(), error, parseRetryAfter(response.header("Retry-After"))));
-                        return;
-                    }
-
-                    String jsonData = responseBody.string();
-                    Bingo updatedBingo = gson.fromJson(jsonData, Bingo.class);
-                    boardEtags.store(bingoId, scope, response.header("ETag"), updatedBingo);
-                    onSuccess.accept(updatedBingo);
-                }
-            }
-        });
+                    return false;
+                });
     }
 
     public void submitTileCompletion(UUID tileId, byte[] screenshotBytes, Consumer<Bingo> onSuccess, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
-            return;
-        }
-
-        String apiUrl = config.apiBaseUrl() + "/api/runelite/tiles/" + tileId + "/submissions";
-        RequestBody requestBody = new MultipartBody.Builder()
+        RequestBody body = new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("image", "screenshot.png", RequestBody.create(MEDIA_TYPE_PNG, screenshotBytes))
                 .build();
-
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Authorization", "Bearer " + config.apiKey())
-                .post(requestBody)
-                .build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(Call call, IOException e) {
-                log.error("Failed to submit tile completion", e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to submit tile completion: " + e.getMessage()));
-            }
-
-            @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
-                    String stringBody = responseBody.string();
-                    if (!response.isSuccessful()) {
-                        try {
-                            ErrorResponse errorResponse = gson.fromJson(stringBody, ErrorResponse.class);
-                            String error = errorResponse.getError();
-                            log.error("Unsuccessful submission response: {}", error);
-                            onError.accept(new ApiError(response.code(), error));
-                        } catch (com.google.gson.JsonSyntaxException e) {
-                            String error = "HTTP " + response.code() + " Error (Response is not JSON). Raw response: " + stringBody;
-                            log.error("Unsuccessful submission response: {}", error);
-                            onError.accept(new ApiError(response.code(), error));
-                        }
-                        return;
-                    }
-
-                    Bingo updatedBingo = gson.fromJson(stringBody, Bingo.class);
-                    onSuccess.accept(updatedBingo);
-                }
-            }
-        });
+        send("/api/runelite/tiles/" + tileId + "/submissions", new Request.Builder().post(body), "submission",
+                json -> gson.fromJson(json, Bingo.class), onSuccess, onError);
     }
 
     /**
-     * Submits a tile completion automatically with metadata about the source.
-     * This uses a dedicated auto-submission endpoint that can automatically assign goals
-     * and approve submissions based on the provided metadata.
+     * Submits a tile completion automatically with metadata about the source. The server matches the item
+     * against the tile's goals; it only auto-approves when the account is the player's RSN.
      */
     public void submitTileAutomatic(UUID tileId, byte[] screenshotBytes, AutoSubmissionMetadata metadata,
-                                     Consumer<Bingo> onSuccess, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
-            return;
-        }
-
-        String apiUrl = config.apiBaseUrl() + "/api/runelite/tiles/" + tileId + "/auto-submissions";
-
-        // Convert metadata to JSON
-        String metadataJson = gson.toJson(metadata);
-
-        RequestBody requestBody = new MultipartBody.Builder()
+                                    Consumer<AutoSubmissionResult> onSuccess, Consumer<ApiError> onError) {
+        RequestBody body = new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("image", "screenshot.png", RequestBody.create(MEDIA_TYPE_PNG, screenshotBytes))
-                .addFormDataPart("metadata", metadataJson)
+                .addFormDataPart("metadata", gson.toJson(metadata))
                 .build();
-
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Authorization", "Bearer " + config.apiKey())
-                .post(requestBody)
-                .build();
-
-        httpClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(Call call, IOException e) {
-                log.error("Failed to submit automatic tile completion", e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to submit automatic tile completion: " + e.getMessage()));
-            }
-
-            @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
-                    String stringBody = responseBody.string();
-                    if (!response.isSuccessful()) {
-                        try {
-                            ErrorResponse errorResponse = gson.fromJson(stringBody, ErrorResponse.class);
-                            String error = errorResponse.getError();
-                            log.error("Unsuccessful auto-submission response: {}", error);
-                            onError.accept(new ApiError(response.code(), error));
-                        } catch (com.google.gson.JsonSyntaxException e) {
-                            String error = "HTTP " + response.code() + " Error (Response is not JSON). Raw response: " + stringBody;
-                            log.error("Unsuccessful auto-submission response: {}", error);
-                            onError.accept(new ApiError(response.code(), error));
-                        }
-                        return;
+        send("/api/runelite/tiles/" + tileId + "/auto-submissions", new Request.Builder().post(body),
+                "auto-submission", json -> {
+                    Bingo bingo = gson.fromJson(json, Bingo.class);
+                    AutoSubmissionResult result = gson.fromJson(json, AutoSubmissionResult.class);
+                    if (bingo == null || result == null) {
+                        return null;
                     }
-
-                    Bingo updatedBingo = gson.fromJson(stringBody, Bingo.class);
-                    log.info("Auto-submission successful for tile {}", tileId);
-                    onSuccess.accept(updatedBingo);
-                }
-            }
-        });
+                    result.setBingo(bingo);
+                    return result;
+                }, onSuccess, onError);
     }
 
-    public void fetchEvents(Consumer<List<EventData>> onSuccess, Consumer<ApiError> onError) {
-        if (!hasApiKey()) {
-            onError.accept(new ApiError(ApiError.NO_RESPONSE, "No API key configured"));
+    // ---------------------------------------------------------------- transport
+
+    private String apiKey() {
+        return ApiKeys.normalize(config.apiKey());
+    }
+
+    /** Thrown by a parser when /auth says the key is not valid. */
+    private static final class KeyRejected extends RuntimeException {
+        private final String reason;
+
+        KeyRejected(String reason) {
+            super(null, null, false, false);
+            this.reason = reason;
+        }
+    }
+
+    private <T> void send(String path, Request.Builder request, String label, Function<String, T> parser,
+                          Consumer<T> onSuccess, Consumer<ApiError> onError) {
+        send(path, null, request, label, parser, onSuccess, onError, response -> false);
+    }
+
+    /**
+     * Sends a request to the configured server.
+     *
+     * @param query     adds query parameters, may be null
+     * @param intercept sees the raw response first; returning true means it handled it (e.g. a 304)
+     */
+    private <T> void send(String path, Consumer<HttpUrl.Builder> query, Request.Builder request, String label, Function<String, T> parser,
+                          Consumer<T> onSuccess, Consumer<ApiError> onError, Function<Response, Boolean> intercept) {
+        String key = apiKey();
+        if (key.isEmpty()) {
+            onError.accept(ApiResponses.keyMissing());
+            return;
+        }
+        String baseUrl = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().trim();
+        if (!config.allowCustomServer() && !ServerTrust.isTrusted(baseUrl)) {
+            log.warn("Not sending the API key to untrusted server {}", ServerTrust.hostOf(baseUrl));
+            onError.accept(ApiResponses.untrustedServer(baseUrl));
+            return;
+        }
+        HttpUrl parsedUrl = HttpUrl.parse(stripTrailingSlash(baseUrl) + path);
+        if (parsedUrl == null) {
+            onError.accept(new ApiError(ApiError.NO_RESPONSE, ApiError.CODE_UNTRUSTED_SERVER,
+                    "The Server URL in the plugin settings is not a valid URL.", -1));
             return;
         }
 
-        String apiUrl = config.apiBaseUrl() + "/api/runelite/events";
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Authorization", "Bearer " + config.apiKey())
+        HttpUrl.Builder url = parsedUrl.newBuilder();
+        if (query != null) {
+            query.accept(url);
+        }
+        Request built = request.url(url.build())
+                .header("Authorization", "Bearer " + key)
+                .header(PLUGIN_VERSION_HEADER, PluginVersion.VERSION)
                 .build();
 
-        httpClient.newCall(request).enqueue(new Callback() {
+        httpClient.newCall(built).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
-                log.error("Failed to fetch events", e);
-                onError.accept(new ApiError(ApiError.NO_RESPONSE, "Failed to fetch events: " + e.getMessage()));
+                log.warn("BingoScape {} request failed: {}", label, e.toString());
+                onError.accept(ApiResponses.networkFailure(e));
             }
 
             @Override
-            public void onResponse(Call call, Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
-                    if (!response.isSuccessful() || responseBody == null) {
-                        String error = "Unsuccessful response when fetching events: " + response;
-                        log.error(error);
-                        onError.accept(new ApiError(response.code(), error));
+            public void onResponse(Call call, Response response) {
+                ApiError error;
+                T parsed = null;
+                try (ResponseBody body = response.body()) {
+                    if (intercept.apply(response)) {
                         return;
                     }
-
-                    String jsonData = responseBody.string();
-                    EventData[] events = gson.fromJson(jsonData, EventData[].class);
-                    onSuccess.accept(Arrays.asList(events));
+                    String text = body == null ? null : body.string();
+                    if (!response.isSuccessful()) {
+                        error = ApiResponses.fromHttp(response.code(), text, response.header("Retry-After"), gson);
+                        if (response.code() == 401 && "verify key".equals(label)) {
+                            error = authError(text, error);
+                        }
+                        log.warn("BingoScape {} request answered HTTP {} ({}): {}", label, response.code(),
+                                error.getCode(), abbreviate(text));
+                    } else if (text == null || text.trim().isEmpty()) {
+                        error = ApiResponses.invalidResponse(response.code());
+                    } else {
+                        try {
+                            parsed = parser.apply(text);
+                            error = parsed == null ? ApiResponses.invalidResponse(response.code()) : null;
+                        } catch (KeyRejected rejected) {
+                            String code = ApiResponses.keyCodeOfReason(rejected.reason);
+                            error = new ApiError(401, code, ApiResponses.keyRejectedMessage(code), -1);
+                        } catch (JsonParseException | IllegalStateException | IllegalArgumentException
+                                 | ClassCastException e) {
+                            log.warn("Unreadable BingoScape {} response: {}", label, e.toString());
+                            error = ApiResponses.invalidResponse(response.code());
+                        }
+                    }
+                } catch (IOException e) {
+                    log.warn("Reading the BingoScape {} response failed: {}", label, e.toString());
+                    error = ApiResponses.networkFailure(e);
+                }
+                if (error != null) {
+                    onError.accept(error);
+                } else {
+                    onSuccess.accept(parsed);
                 }
             }
         });
     }
 
-    private boolean hasApiKey() {
-        return config.apiKey() != null && !config.apiKey().isEmpty();
+    /** /auth answers 401 with { valid: false, reason }; read the reason instead of the generic code. */
+    private ApiError authError(String body, ApiError fallback) {
+        try {
+            AuthResult result = gson.fromJson(body, AuthResult.class);
+            if (result != null && result.getReason() != null) {
+                String code = ApiResponses.keyCodeOfReason(result.getReason());
+                return new ApiError(401, code, ApiResponses.keyRejectedMessage(code), -1);
+            }
+        } catch (JsonParseException | IllegalStateException e) {
+            // keep the fallback
+        }
+        return fallback;
     }
-} 
+
+    private static String stripTrailingSlash(String url) {
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    private static String abbreviate(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > 300 ? text.substring(0, 300) + "..." : text;
+    }
+}
