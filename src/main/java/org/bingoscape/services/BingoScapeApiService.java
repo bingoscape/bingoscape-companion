@@ -168,7 +168,8 @@ public class BingoScapeApiService {
      */
     public void refreshBingoBoard(UUID bingoId, Bingo current, String teamScope, Consumer<Bingo> onSuccess,
                                   Runnable onNotModified, Consumer<ApiError> onError) {
-        String scope = BoardEtags.scopeOf(config.apiBaseUrl(), apiKey(), teamScope);
+        // Access tokens rotate hourly; a linked account is one identity
+        String scope = BoardEtags.scopeOf(config.apiBaseUrl(), isLinked() ? "linked" : apiKey(), teamScope);
         String etag = boardEtags.etagFor(bingoId, scope, current);
 
         Request.Builder request = new Request.Builder();

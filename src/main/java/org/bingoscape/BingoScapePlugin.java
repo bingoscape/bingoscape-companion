@@ -37,6 +37,10 @@ import org.bingoscape.notifications.Notification;
 import org.bingoscape.services.ApiKeys;
 import org.bingoscape.services.BingoScapeApiService;
 import org.bingoscape.ui.ConnectionStatus;
+import org.bingoscape.models.DeviceCode;
+import org.bingoscape.models.DeviceCodeRequest;
+import org.bingoscape.services.DeviceLinkFlow;
+import net.runelite.client.util.LinkBrowser;
 import org.bingoscape.services.TileImageCache;
 
 import java.time.temporal.ChronoUnit;
@@ -154,6 +158,9 @@ public class BingoScapePlugin extends Plugin {
 
     // Plugin components
     private NavigationButton navButton;
+    private DeviceLinkFlow deviceLinkFlow;
+    // The code of the link in progress, for "Open browser"
+    private volatile DeviceCode pendingLinkCode;
     private BingoScapePanel panel;
     private JDialog screenshotPreviewDialog;
 
@@ -185,6 +192,8 @@ public class BingoScapePlugin extends Plugin {
     protected void startUp() {
         // Load the icon for the side panel
         final BufferedImage icon = ImageUtil.loadImageResource(getClass(), ICON_PATH);
+
+        deviceLinkFlow = new DeviceLinkFlow(apiService, DeviceLinkFlow.Scheduler.of(executor));
 
         // Create and initialize the side panel
         panel = new BingoScapePanel(this, executor);
@@ -218,11 +227,16 @@ public class BingoScapePlugin extends Plugin {
     }
 
     /**
-     * Checks the API key with BingoScape, shows who it belongs to (or why it does not work) and loads the
-     * events. Runs on startup, when the key or server settings change, and from the panel's reload button.
+     * Checks the link or API key with BingoScape, shows who it belongs to (or why it does not work) and loads
+     * the events. Runs on startup, when the key or server settings change, after linking and from the panel's
+     * reload button.
      */
     public void connect() {
         int generation = connectGeneration.incrementAndGet();
+        if (deviceLinkFlow != null && deviceLinkFlow.isRunning() && !apiService.hasCredential()) {
+            // Keep showing the link code; linking connects when it is done
+            return;
+        }
         if (!hasApiKey()) {
             setConnectionStatus(ConnectionStatus.notConfigured());
             clearEvents();
@@ -235,7 +249,7 @@ public class BingoScapePlugin extends Plugin {
                 if (generation != connectGeneration.get()) {
                     return;
                 }
-                setConnectionStatus(ConnectionStatus.connected(auth.getUser()));
+                setConnectionStatus(ConnectionStatus.connected(auth.getUser(), apiService.isLinked()));
                 loadEvents(generation);
             },
             error -> {
@@ -252,6 +266,71 @@ public class BingoScapePlugin extends Plugin {
                 showErrorMessage(error.getMessage());
             }
         );
+    }
+
+    // ---------------------------------------------------------------- account link
+
+    /**
+     * Starts linking this RuneLite to a bingoscape.org account: shows a code in the panel and opens the page
+     * where the player approves it. The logged-in account's name and hash are shown on that page.
+     */
+    public void startLink() {
+        clientThread.invokeLater(() -> {
+            String rsn = isLoggedIn ? getAccountName() : null;
+            String accountHash = isLoggedIn ? getAccountHash() : null;
+            String deviceName = "RuneLite on " + System.getProperty("os.name", "this computer");
+            deviceLinkFlow.start(new DeviceCodeRequest(deviceName, rsn, accountHash), new DeviceLinkFlow.Listener() {
+                @Override
+                public void onCode(DeviceCode code) {
+                    pendingLinkCode = code;
+                    setConnectionStatus(ConnectionStatus.linking(code));
+                    openLinkPage();
+                }
+
+                @Override
+                public void onLinked(org.bingoscape.models.User user) {
+                    pendingLinkCode = null;
+                    String name = user == null ? null : user.getName();
+                    showSuccessMessage(name == null ? "RuneLite is linked." : "RuneLite is linked to " + name + ".");
+                    updateTeamDropPolling(true);
+                    connect();
+                }
+
+                @Override
+                public void onEnded(DeviceLinkFlow.Outcome outcome, String message) {
+                    pendingLinkCode = null;
+                    showErrorMessage(message);
+                    connect();
+                }
+            });
+        });
+    }
+
+    /** Opens the approval page of the link in progress. */
+    public void openLinkPage() {
+        DeviceCode code = pendingLinkCode;
+        if (code == null) {
+            return;
+        }
+        String url = code.getVerificationUriComplete() != null ? code.getVerificationUriComplete() : code.getVerificationUri();
+        if (url != null && (url.startsWith("https://") || url.startsWith("http://localhost"))) {
+            LinkBrowser.browse(url);
+        }
+    }
+
+    public void cancelLink() {
+        deviceLinkFlow.cancel();
+        pendingLinkCode = null;
+        connect();
+    }
+
+    /** Forgets the link on this computer; the device stays listed on the website until unlinked there. */
+    public void unlink() {
+        apiService.unlink();
+        showSuccessMessage("Unlinked on this computer. To remove it from your account too, unlink it on "
+                + "bingoscape.org (Profile > RuneLite).");
+        updateTeamDropPolling(true);
+        connect();
     }
 
     private void loadEvents(int generation) {
@@ -328,6 +407,7 @@ public class BingoScapePlugin extends Plugin {
 
     @Override
     protected void shutDown() {
+        deviceLinkFlow.cancel();
         teamDropPoller.stop();
         dropOverlay.clear();
         overlayManager.remove(dropOverlay);
@@ -371,6 +451,11 @@ public class BingoScapePlugin extends Plugin {
                 if (!ApiKeys.looksLikeKey(trimmed)) {
                     showErrorMessage("That does not look like a BingoScape API key (they start with "
                             + ApiKeys.PREFIX + "). Copy it again from bingoscape.org (Profile > RuneLite).");
+                }
+                if (!trimmed.isEmpty() && apiService.isLinked()) {
+                    // A key pasted by hand replaces the link (Advanced)
+                    apiService.unlink();
+                    showSuccessMessage("Using the pasted API key instead of the linked account.");
                 }
                 updateTeamDropPolling(true);
                 connect();
@@ -881,8 +966,9 @@ public class BingoScapePlugin extends Plugin {
                 client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", "BingoScape: " + message, null));
     }
 
+    /** True when the plugin is linked or has an API key. */
     private boolean hasApiKey() {
-        return !ApiKeys.normalize(config.apiKey()).isEmpty();
+        return apiService.hasCredential();
     }
 
     public void pinBingo(UUID bingoId) {

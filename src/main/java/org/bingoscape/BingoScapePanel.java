@@ -72,6 +72,12 @@ public class BingoScapePanel extends PluginPanel {
     private final JLabel connectionDetail = new JLabel();
     private final JLabel accountWarningLabel = new JLabel();
     private final JPanel connectionSection = new JPanel();
+    // Account link controls; which are shown follows the connection status
+    private final JPanel linkActions = new JPanel(new GridLayout(1, 0, GAP, 0));
+    private final FlatButton linkButton = new FlatButton("Link account");
+    private final FlatButton openLinkPageButton = new FlatButton("Open browser");
+    private final FlatButton cancelLinkButton = new FlatButton("Cancel");
+    private final FlatButton unlinkButton = new FlatButton("Unlink");
     // What the empty event list says; follows the connection status
     private String emptyEventsText = ConnectionStatus.checking().emptyEventsMessage();
     private final CardPanel eventCard = new CardPanel();
@@ -163,7 +169,31 @@ public class BingoScapePanel extends PluginPanel {
         connectionHeadline.setFont(FontManager.getRunescapeBoldFont());
         connectionDetail.setForeground(BingoTheme.MUTED);
         accountWarningLabel.setForeground(BingoTheme.PROGRESS_PARTIAL);
+
+        linkButton.setToolTipText("Connect this RuneLite to your bingoscape.org account with a code");
+        linkButton.addActionListener(e -> plugin.startLink());
+        openLinkPageButton.setToolTipText("Open the page where you approve the code");
+        openLinkPageButton.addActionListener(e -> plugin.openLinkPage());
+        cancelLinkButton.addActionListener(e -> plugin.cancelLink());
+        unlinkButton.setToolTipText("Forget the link on this computer");
+        unlinkButton.addActionListener(e -> plugin.unlink());
+        linkActions.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        linkActions.setBorder(new EmptyBorder(GAP, 0, 0, 0));
+        connectionSection.add(fullWidth(linkActions));
         applyConnection(ConnectionStatus.checking(), null, null);
+    }
+
+    private void applyLinkActions(ConnectionStatus status) {
+        linkActions.removeAll();
+        if (status.getState() == ConnectionStatus.State.LINKING) {
+            linkActions.add(openLinkPageButton);
+            linkActions.add(cancelLinkButton);
+        } else if (status.canUnlink()) {
+            linkActions.add(unlinkButton);
+        } else if (status.canLink()) {
+            linkActions.add(linkButton);
+        }
+        linkActions.setVisible(linkActions.getComponentCount() > 0);
     }
 
     private void applyConnection(ConnectionStatus status, String teamName, String accountWarning) {
@@ -176,6 +206,7 @@ public class BingoScapePanel extends PluginPanel {
         accountWarningLabel.setVisible(accountWarning != null);
         emptyEventsText = status.emptyEventsMessage();
         noEventsLabel.setText(html(emptyEventsText));
+        applyLinkActions(status);
     }
 
     private void setupBoardSection() {
