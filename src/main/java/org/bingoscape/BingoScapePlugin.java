@@ -579,9 +579,9 @@ public class BingoScapePlugin extends Plugin {
             tileId,
             screenshotBytes,
             metadata,
-            updatedBingo -> {
+            result -> {
                 log.info("Auto-submission successful for tile {}", tileId);
-                updateCurrentBingoAndPanel(updatedBingo);
+                updateCurrentBingoAndPanel(result.getBingo());
             },
             error -> {
                 log.error("Auto-submission failed (HTTP {}): {}", error.getStatusCode(), error.getMessage());
