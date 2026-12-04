@@ -6,7 +6,7 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 
 ## Features
 
-- Connect to BingoScape events using your API key
+- Link the plugin to your bingoscape.org account with a code (no key to copy)
 - View and participate in active bingo events
 - Display bingo boards with customizable tiles
 - Submit screenshots as evidence for completed tasks
@@ -18,11 +18,18 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 ## Getting Started
 
 1. Install the BingoScape plugin from the RuneLite Plugin Hub
-2. On bingoscape.org, open Profile > RuneLite and create a key (one click: "Create RuneLite key")
-3. Paste it in RuneLite > Configuration > BingoScape > Connection > API Key
-4. Open the BingoScape side panel: it shows "Connected as {name} (RSN {rsn}) · Team {team}", or why it
-   cannot connect (no key, key not recognised, revoked or expired, BingoScape unreachable)
-5. Select an event and bingo board to start participating
+2. Open the BingoScape side panel and press "Link account". The panel shows a code like `K7Q-4MX` and your
+   browser opens bingoscape.org/link with it
+3. Sign in on bingoscape.org, check the code and approve. The panel then shows
+   "Connected as {name} (RSN {rsn}) · Team {team}", or why it cannot connect
+4. Select an event and bingo board to start participating
+
+Linking stores a short-lived access token and a refresh token (secret config, not shown); the plugin renews
+them by itself. "Unlink" in the panel forgets them on this computer; unlink the device on bingoscape.org
+(Profile > RuneLite) to end it for good.
+
+Advanced: older setups paste an API key (bingoscape.org, Profile > RuneLite > Advanced) into RuneLite >
+Configuration > BingoScape > Connection > API Key. Linking replaces that key; pasting a key replaces the link.
 
 If the game account you are logged in on is not the RSN on your BingoScape profile, the panel warns you:
 the server then leaves drops you auto-submit for a manual review instead of approving them.
@@ -96,8 +103,8 @@ keeps what it has. The board endpoint allows 60 requests a minute per user.
 
 Connection:
 
-- **API Key**: Your BingoScape API key (starts with `bsn_`). Surrounding spaces are removed; the key is checked
-  with the server as soon as it changes
+- **API Key (advanced)**: A BingoScape API key (starts with `bsn_`), only needed without "Link account".
+  Surrounding spaces are removed; the key is checked with the server as soon as it changes
 - **Server URL** (`apiBaseUrl`): The BingoScape server. The key is only sent to `https://bingoscape.org`,
   `https://staging.bingoscape.org` and localhost
 - **Allow Custom Server** (`allowCustomServer`): Developers only: also send the key to another Server URL (default off)

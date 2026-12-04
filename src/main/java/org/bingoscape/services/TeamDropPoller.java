@@ -187,12 +187,13 @@ public class TeamDropPoller {
     }
 
     /**
-     * True when the popup is on, at least one of the two feeds is wanted and an API key is set.
+     * True when the popup is on, at least one of the two feeds is wanted and the plugin is linked or has an
+     * API key.
      */
     public boolean isEnabled() {
         return config.showToastNotifications()
                 && (config.showTeamDropNotifications() || config.showTileCompletedNotifications())
-                && config.apiKey() != null && !config.apiKey().isEmpty();
+                && apiService.hasCredential();
     }
 
     // ---- Polling ----
