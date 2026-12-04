@@ -27,6 +27,8 @@ import org.bingoscape.models.DevicePollResult;
 import org.bingoscape.models.DeviceTokenResponse;
 import org.bingoscape.models.EventData;
 import org.bingoscape.models.MeResponse;
+import org.bingoscape.models.ServerMeta;
+import org.bingoscape.models.TeamFeedResponse;
 import org.bingoscape.models.TeamCompletionsResponse;
 import org.bingoscape.models.TeamDropsResponse;
 
@@ -37,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -68,6 +71,12 @@ public class BingoScapeApiService {
     static final String DEVICE_TOKEN_PATH = "/api/runelite/v1/device/token";
     static final String DEVICE_REFRESH_PATH = "/api/runelite/v1/device/refresh";
     static final String ME_PATH = "/api/runelite/v1/me";
+    static final String META_PATH = "/api/runelite/v1/meta";
+    static final String FEED_PATH = "/api/runelite/v1/feed";
+    static final String STREAM_PATH = "/api/runelite/v1/stream";
+    /** The server sends a heartbeat every 15 seconds; silence for longer than this means the stream is dead. */
+    static final long STREAM_READ_TIMEOUT_SECONDS = 45;
+    private volatile OkHttpClient streamClient;
 
     // Single-flight refresh: requests that find the access token expired wait for one refresh
     private final Object refreshLock = new Object();
@@ -149,6 +158,149 @@ public class BingoScapeApiService {
                 url.addQueryParameter("since", cursor);
             }
         }, new Request.Builder(), label, json -> gson.fromJson(json, type), onSuccess, onError, response -> false);
+    }
+
+    /** What the server supports ({@code GET /api/runelite/v1/meta}). */
+    public void fetchMeta(Consumer<ServerMeta> onSuccess, Consumer<ApiError> onError) {
+        send(META_PATH, new Request.Builder(), "meta", json -> gson.fromJson(json, ServerMeta.class), onSuccess, onError);
+    }
+
+    /**
+     * Polls the unified team feed (teammates' drops and team completions in one request), same cursor
+     * contract as {@link #fetchTeamDrops}. Only on servers whose meta advertises {@code feed}.
+     */
+    public void fetchTeamFeed(String cursor, int limit, Consumer<TeamFeedResponse> onSuccess, Consumer<ApiError> onError) {
+        fetchFeed(FEED_PATH, "team feed", cursor, limit, TeamFeedResponse.class, onSuccess, onError);
+    }
+
+    /** Receives the events of the live team stream. Called on an OkHttp thread. */
+    public interface TeamStreamListener {
+        void onEvent(String name, String id, String data);
+
+        /** The stream ended: null when the server closed it normally, else why it failed. Called once. */
+        void onClosed(ApiError error);
+    }
+
+    /** An open (or opening) stream; {@link #cancel} closes it without calling {@code onClosed}. */
+    public static final class StreamHandle {
+        private volatile Call call;
+        private volatile boolean cancelled;
+
+        public void cancel() {
+            cancelled = true;
+            Call current = call;
+            if (current != null) {
+                current.cancel();
+            }
+        }
+
+        public boolean isCancelled() {
+            return cancelled;
+        }
+
+        void attach(Call next) {
+            call = next;
+            if (cancelled) {
+                next.cancel();
+            }
+        }
+    }
+
+    /**
+     * Opens the live team feed ({@code GET /api/runelite/v1/stream}, Server-Sent Events). Events go to the
+     * listener as they arrive; {@code lastEventId} (the id of the last ready/feed event) resumes without
+     * gaps. An expired access token is refreshed once and the stream opened again.
+     */
+    public StreamHandle openTeamStream(String lastEventId, TeamStreamListener listener) {
+        StreamHandle handle = new StreamHandle();
+        String credential = credential();
+        if (credential.isEmpty()) {
+            listener.onClosed(ApiResponses.keyMissing());
+            return handle;
+        }
+        HttpUrl url = trustedUrl(STREAM_PATH, listener::onClosed);
+        if (url == null) {
+            return handle;
+        }
+        openStream(url, lastEventId, credential, listener, handle, true);
+        return handle;
+    }
+
+    private OkHttpClient streamClient() {
+        OkHttpClient client = streamClient;
+        if (client == null) {
+            client = httpClient.newBuilder().readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build();
+            streamClient = client;
+        }
+        return client;
+    }
+
+    private void openStream(HttpUrl url, String lastEventId, String credential, TeamStreamListener listener,
+                            StreamHandle handle, boolean mayRefresh) {
+        if (handle.isCancelled()) {
+            return;
+        }
+        boolean deviceToken = credential.startsWith(ApiKeys.ACCESS_TOKEN_PREFIX);
+        Request.Builder request = new Request.Builder().url(url)
+                .header("Accept", "text/event-stream")
+                .header("Authorization", "Bearer " + credential)
+                .header(PLUGIN_VERSION_HEADER, PluginVersion.VERSION);
+        if (lastEventId != null) {
+            request.header("Last-Event-ID", lastEventId);
+        }
+        Call call = streamClient().newCall(request.build());
+        handle.attach(call);
+        call.enqueue(new Callback() {
+            @Override
+            public void onFailure(Call failed, IOException e) {
+                if (!handle.isCancelled()) {
+                    log.debug("BingoScape stream failed: {}", e.toString());
+                    listener.onClosed(ApiResponses.networkFailure(e));
+                }
+            }
+
+            @Override
+            public void onResponse(Call answered, Response response) {
+                try (ResponseBody body = response.body()) {
+                    if (!response.isSuccessful()) {
+                        String text = body == null ? null : body.string();
+                        ApiError error = ApiResponses.fromHttp(response.code(), text, response.header("Retry-After"), gson);
+                        if (deviceToken && response.code() == 401) {
+                            handleRejectedToken(credential, error, mayRefresh,
+                                    fresh -> openStream(url, lastEventId, fresh, listener, handle, false),
+                                    listener::onClosed);
+                            return;
+                        }
+                        log.debug("BingoScape stream answered HTTP {} ({})", response.code(), error.getCode());
+                        listener.onClosed(error);
+                        return;
+                    }
+                    if (body == null) {
+                        listener.onClosed(null);
+                        return;
+                    }
+                    SseParser parser = new SseParser(event -> listener.onEvent(event.getName(), event.getId(), event.getData()));
+                    String line;
+                    while (!handle.isCancelled() && (line = body.source().readUtf8Line()) != null) {
+                        parser.line(line);
+                    }
+                    parser.line("");
+                    if (!handle.isCancelled()) {
+                        listener.onClosed(null);
+                    }
+                } catch (IOException e) {
+                    if (!handle.isCancelled()) {
+                        log.debug("BingoScape stream ended: {}", e.toString());
+                        listener.onClosed(ApiResponses.networkFailure(e));
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("BingoScape stream listener failed", e);
+                    if (!handle.isCancelled()) {
+                        listener.onClosed(ApiResponses.invalidResponse(response.code()));
+                    }
+                }
+            }
+        });
     }
 
     /**
