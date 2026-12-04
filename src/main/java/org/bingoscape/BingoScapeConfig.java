@@ -15,13 +15,29 @@ public interface BingoScapeConfig extends Config {
     @ConfigSection(name = "Connection", description = "How the plugin connects to BingoScape", position = 0)
     String connectionSection = "connection";
 
-    @ConfigItem(keyName = "apiKey", name = "API Key", description = "Your BingoScape API key (starts with bsn_). Create one on bingoscape.org under Profile > RuneLite", secret = true, section = connectionSection, position = 0)
+    @ConfigItem(keyName = "apiKey", name = "API Key (advanced)", description = "Only for older setups: a BingoScape API key (starts with bsn_). Normally press 'Link account' in the BingoScape panel instead; linking replaces this key", secret = true, section = connectionSection, position = 0)
     default String apiKey() {
         return "";
     }
 
     @ConfigItem(keyName = "apiKey", name = "API Key", description = "Your BingoScape API key")
     void apiKey(String key);
+
+    @ConfigItem(keyName = "accessToken", name = "Access Token", description = "Set by 'Link account'", secret = true, hidden = true)
+    default String accessToken() {
+        return "";
+    }
+
+    @ConfigItem(keyName = "accessToken", name = "Access Token", description = "Set by 'Link account'")
+    void accessToken(String token);
+
+    @ConfigItem(keyName = "refreshToken", name = "Refresh Token", description = "Set by 'Link account'", secret = true, hidden = true)
+    default String refreshToken() {
+        return "";
+    }
+
+    @ConfigItem(keyName = "refreshToken", name = "Refresh Token", description = "Set by 'Link account'")
+    void refreshToken(String token);
 
     @ConfigItem(keyName = "apiBaseUrl", name = "Server URL", description = "The BingoScape server. Only change this for development: your API key is only sent to bingoscape.org, staging.bingoscape.org and localhost unless 'Allow Custom Server' is on", section = connectionSection, position = 1)
     default String apiBaseUrl() {

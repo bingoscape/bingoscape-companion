@@ -7,6 +7,28 @@ class TestConfig implements BingoScapeConfig {
     String apiKey = "bsn_testkey";
     String apiBaseUrl = "https://bingoscape.org";
     boolean allowCustomServer;
+    String accessToken = "";
+    String refreshToken = "";
+
+    @Override
+    public String accessToken() {
+        return accessToken;
+    }
+
+    @Override
+    public void accessToken(String token) {
+        accessToken = token;
+    }
+
+    @Override
+    public String refreshToken() {
+        return refreshToken;
+    }
+
+    @Override
+    public void refreshToken(String token) {
+        refreshToken = token;
+    }
 
     @Override
     public String apiKey() {

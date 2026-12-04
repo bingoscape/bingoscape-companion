@@ -24,6 +24,10 @@ public class ApiError {
     /** The server answered with something the plugin could not read. */
     public static final String CODE_INVALID_RESPONSE = "invalid_response";
     public static final String CODE_RATE_LIMITED = "RATE_LIMITED";
+    /** A device access token is past its hour; the plugin refreshes it (never shown to the player). */
+    public static final String CODE_TOKEN_EXPIRED = "token_expired";
+    /** The account link ended (unlinked on the website, or the refresh token was refused): link again. */
+    public static final String CODE_LINK_ENDED = "link_ended";
 
     private final int statusCode;
     private final String code;
@@ -67,10 +71,10 @@ public class ApiError {
         return statusCode == HTTP_LOCKED;
     }
 
-    /** True when the key itself is the problem (missing, unknown, revoked or expired): no request can work. */
+    /** True when the key or link itself is the problem (missing, unknown, revoked, expired, link ended): no request can work. */
     public boolean isKeyRejected() {
         return CODE_KEY_MISSING.equals(code) || CODE_KEY_UNKNOWN.equals(code) || CODE_KEY_REVOKED.equals(code)
-                || CODE_KEY_EXPIRED.equals(code) || (statusCode == 401 && code == null);
+                || CODE_KEY_EXPIRED.equals(code) || CODE_LINK_ENDED.equals(code) || (statusCode == 401 && code == null);
     }
 
     @Override
