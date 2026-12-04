@@ -18,9 +18,14 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 ## Getting Started
 
 1. Install the BingoScape plugin from the RuneLite Plugin Hub
-2. Enter your BingoScape API key in the plugin configuration
-3. Access the BingoScape panel from the side navigation menu
-4. Select an event and bingo board to start participating
+2. On bingoscape.org, open Profile > RuneLite and create a key (one click: "Create RuneLite key")
+3. Paste it in RuneLite > Configuration > BingoScape > Connection > API Key
+4. Open the BingoScape side panel: it shows "Connected as {name} (RSN {rsn}) · Team {team}", or why it
+   cannot connect (no key, key not recognised, revoked or expired, BingoScape unreachable)
+5. Select an event and bingo board to start participating
+
+If the game account you are logged in on is not the RSN on your BingoScape profile, the panel warns you:
+the server then leaves drops you auto-submit for a manual review instead of approving them.
 
 ## How to Use
 
@@ -89,10 +94,22 @@ keeps what it has. The board endpoint allows 60 requests a minute per user.
 
 ## Configuration Options
 
-- **API Key**: Your BingoScape authentication key
-- **API Base URL**: The URL for the BingoScape service
+Connection:
+
+- **API Key**: Your BingoScape API key (starts with `bsn_`). Surrounding spaces are removed; the key is checked
+  with the server as soon as it changes
+- **Server URL** (`apiBaseUrl`): The BingoScape server. The key is only sent to `https://bingoscape.org`,
+  `https://staging.bingoscape.org` and localhost
+- **Allow Custom Server** (`allowCustomServer`): Developers only: also send the key to another Server URL (default off)
+
+Other:
+
 - **Show Notifications**: Enable/disable notifications for bingo updates
 - **Show Bingo Codephrase Overlay**: Display the current bingo's codephrase on screen
+
+Auto-submissions report their outcome in chat: approved, sent for review (and why), or failed with the reason.
+Each request carries the plugin version (`X-BingoScape-Plugin` header); auto-submissions also send the account
+hash and an id for the drop, so a drop sent twice is only submitted once.
 
 Bingo Board:
 
