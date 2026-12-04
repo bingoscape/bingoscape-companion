@@ -24,7 +24,13 @@ public final class ApiResponses {
 
     public static ApiError keyMissing() {
         return new ApiError(ApiError.NO_RESPONSE, ApiError.CODE_KEY_MISSING,
-                "No API key set. " + KEY_HELP, -1);
+                "Not connected. Press 'Link account' in the BingoScape panel.", -1);
+    }
+
+    /** The account link ended: the device was unlinked on the website or its refresh token was refused. */
+    public static ApiError linkEnded() {
+        return new ApiError(401, ApiError.CODE_LINK_ENDED,
+                "Your BingoScape link has ended. Press 'Link account' in the BingoScape panel to link again.", -1);
     }
 
     public static ApiError untrustedServer(String baseUrl) {

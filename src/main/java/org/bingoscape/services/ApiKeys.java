@@ -4,6 +4,8 @@ package org.bingoscape.services;
 public final class ApiKeys {
     /** Every BingoScape API key starts with this. */
     public static final String PREFIX = "bsn_";
+    /** Access tokens of a linked account (device flow) start with this. */
+    public static final String ACCESS_TOKEN_PREFIX = "bsa_";
 
     private ApiKeys() {
     }

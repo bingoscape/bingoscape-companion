@@ -10,8 +10,12 @@ import okhttp3.ResponseBody;
 import okio.Buffer;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -27,12 +31,36 @@ final class FakeHttp implements Interceptor {
     private String contentType = "application/json";
     private String retryAfter;
     private IOException failure;
+    // Answers for one path, used in order before the default answer
+    private final Map<String, Deque<int[]>> queuedStatus = new HashMap<>();
+    private final Map<String, Deque<String>> queuedBody = new HashMap<>();
 
     FakeHttp respond(int status, String body) {
         this.status = status;
         this.body = body;
         this.failure = null;
         return this;
+    }
+
+    /** Answers the next request to {@code path} with this status and body (then the next queued one, then the default). */
+    synchronized FakeHttp enqueue(String path, int status, String body) {
+        queuedStatus.computeIfAbsent(path, p -> new ArrayDeque<>()).add(new int[]{status});
+        queuedBody.computeIfAbsent(path, p -> new ArrayDeque<>()).add(body);
+        return this;
+    }
+
+    synchronized long countRequests(String path) {
+        return requests.stream().filter(r -> r.url().encodedPath().equals(path)).count();
+    }
+
+    synchronized List<Request> requestsTo(String path) {
+        List<Request> matching = new ArrayList<>();
+        for (Request r : requests) {
+            if (r.url().encodedPath().equals(path)) {
+                matching.add(r);
+            }
+        }
+        return matching;
     }
 
     FakeHttp contentType(String contentType) {
@@ -74,12 +102,19 @@ final class FakeHttp implements Interceptor {
         if (failure != null) {
             throw failure;
         }
+        int answerStatus = status;
+        String answerBody = body;
+        Deque<int[]> statuses = queuedStatus.get(request.url().encodedPath());
+        if (statuses != null && !statuses.isEmpty()) {
+            answerStatus = statuses.poll()[0];
+            answerBody = queuedBody.get(request.url().encodedPath()).poll();
+        }
         Response.Builder response = new Response.Builder()
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)
-                .code(status)
-                .message("HTTP " + status)
-                .body(ResponseBody.create(MediaType.parse(contentType), body));
+                .code(answerStatus)
+                .message("HTTP " + answerStatus)
+                .body(ResponseBody.create(MediaType.parse(contentType), answerBody));
         if (retryAfter != null) {
             response.header("Retry-After", retryAfter);
         }
