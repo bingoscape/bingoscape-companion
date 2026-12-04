@@ -1,6 +1,7 @@
 package org.bingoscape.ui;
 
 import org.bingoscape.models.ApiError;
+import org.bingoscape.models.DeviceCode;
 import org.bingoscape.models.User;
 import org.bingoscape.services.ApiResponses;
 import org.junit.Test;
@@ -36,12 +37,50 @@ public class ConnectionStatusTest {
     }
 
     @Test
-    public void notConfiguredAsksForAKey() {
+    public void notConfiguredOffersToLinkTheAccount() {
         ConnectionStatus status = ConnectionStatus.notConfigured();
 
         assertEquals("Not connected", status.headline(null));
-        assertTrue(status.detail().contains("API Key"));
+        assertTrue(status.detail().contains("Link account"));
         assertTrue(status.isProblem());
+        assertTrue(status.canLink());
+        assertFalse(status.canUnlink());
+    }
+
+    @Test
+    public void linkingShowsTheCodeAndWhereToEnterIt() {
+        DeviceCode code = new DeviceCode();
+        code.setUserCode("K7Q-4MX");
+        code.setVerificationUri("https://bingoscape.org/link");
+
+        ConnectionStatus status = ConnectionStatus.linking(code);
+
+        assertEquals(ConnectionStatus.State.LINKING, status.getState());
+        assertEquals("K7Q-4MX", status.getLinkCode());
+        assertEquals("Link code K7Q-4MX", status.headline(null));
+        assertTrue(status.detail(), status.detail().contains("bingoscape.org/link"));
+        assertFalse(status.isProblem());
+        assertFalse(status.canLink());
+        assertEquals("Waiting for you to approve the link on bingoscape.org...", status.emptyEventsMessage());
+    }
+
+    @Test
+    public void aLinkedAccountCanBeUnlinkedAndAKeyCanBeReplacedByALink() {
+        ConnectionStatus linked = ConnectionStatus.connected(user("a", "A"), true);
+        ConnectionStatus withKey = ConnectionStatus.connected(user("a", "A"), false);
+
+        assertTrue(linked.canUnlink());
+        assertFalse(linked.canLink());
+        assertFalse(withKey.canUnlink());
+        assertTrue(withKey.canLink());
+    }
+
+    @Test
+    public void anEndedLinkAsksToLinkAgain() {
+        ConnectionStatus status = ConnectionStatus.fromError(ApiResponses.linkEnded());
+
+        assertEquals("Link ended", status.headline(null));
+        assertTrue(status.canLink());
     }
 
     @Test

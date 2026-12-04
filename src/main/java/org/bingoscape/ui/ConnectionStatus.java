@@ -1,44 +1,68 @@
 package org.bingoscape.ui;
 
 import org.bingoscape.models.ApiError;
+import org.bingoscape.models.DeviceCode;
 import org.bingoscape.models.User;
 
 import java.util.Locale;
 
 /**
- * What the side panel says about the connection to BingoScape: connected (and as whom), no key, a refused
- * key (unknown, revoked, expired), an untrusted server URL, or the server being unreachable. Pure, so the
- * texts can be tested without Swing.
+ * What the side panel says about the connection to BingoScape: connected (and as whom), not connected, a
+ * link in progress (with its code), a refused key or ended link, an untrusted server URL, or the server being
+ * unreachable. Pure, so the texts can be tested without Swing.
  */
 public final class ConnectionStatus {
     public enum State {
-        NOT_CONFIGURED, CHECKING, CONNECTED, KEY_REJECTED, UNTRUSTED_SERVER, UNREACHABLE, ERROR
+        NOT_CONFIGURED, CHECKING, LINKING, CONNECTED, KEY_REJECTED, UNTRUSTED_SERVER, UNREACHABLE, ERROR
     }
 
     private final State state;
     private final String headline;
     private final String detail;
     private final User user;
+    private final boolean linked;
+    private final String linkCode;
 
     private ConnectionStatus(State state, String headline, String detail, User user) {
+        this(state, headline, detail, user, false, null);
+    }
+
+    private ConnectionStatus(State state, String headline, String detail, User user, boolean linked, String linkCode) {
         this.state = state;
         this.headline = headline;
         this.detail = detail;
         this.user = user;
+        this.linked = linked;
+        this.linkCode = linkCode;
     }
 
     public static ConnectionStatus notConfigured() {
         return new ConnectionStatus(State.NOT_CONFIGURED, "Not connected",
-                "Create an API key on bingoscape.org (Profile > RuneLite) and paste it in the plugin settings under Connection > API Key.",
+                "Press 'Link account' to connect this RuneLite to your bingoscape.org account.",
                 null);
     }
 
     public static ConnectionStatus checking() {
-        return new ConnectionStatus(State.CHECKING, "Connecting...", "Checking your API key.", null);
+        return new ConnectionStatus(State.CHECKING, "Connecting...", "Checking your connection to BingoScape.", null);
     }
 
+    /** A link is waiting for the player to approve {@code code} on the website. */
+    public static ConnectionStatus linking(DeviceCode code) {
+        String where = displayUrl(code.getVerificationUri());
+        return new ConnectionStatus(State.LINKING, "Link code " + code.getUserCode(),
+                "Your browser opens " + where + ". Sign in, check that it shows this code and approve. "
+                        + "No browser? Go to " + where + " and enter the code.",
+                null, false, code.getUserCode());
+    }
+
+    /** Connected with a legacy API key. */
     public static ConnectionStatus connected(User user) {
-        return new ConnectionStatus(State.CONNECTED, null, null, user);
+        return connected(user, false);
+    }
+
+    /** @param linked true when connected through a linked account (device tokens), false for an API key */
+    public static ConnectionStatus connected(User user, boolean linked) {
+        return new ConnectionStatus(State.CONNECTED, null, null, user, linked, null);
     }
 
     public static ConnectionStatus fromError(ApiError error) {
@@ -54,7 +78,9 @@ public final class ConnectionStatus {
         }
         if (error.isKeyRejected()) {
             String headline;
-            if (ApiError.CODE_KEY_REVOKED.equals(code)) {
+            if (ApiError.CODE_LINK_ENDED.equals(code)) {
+                headline = "Link ended";
+            } else if (ApiError.CODE_KEY_REVOKED.equals(code)) {
                 headline = "API key revoked";
             } else if (ApiError.CODE_KEY_EXPIRED.equals(code)) {
                 headline = "API key expired";
@@ -75,7 +101,22 @@ public final class ConnectionStatus {
     }
 
     public boolean isProblem() {
-        return state != State.CONNECTED && state != State.CHECKING;
+        return state != State.CONNECTED && state != State.CHECKING && state != State.LINKING;
+    }
+
+    /** The code to show while linking; null otherwise. */
+    public String getLinkCode() {
+        return linkCode;
+    }
+
+    /** Whether the panel offers "Link account": not connected, a refused key or ended link, or connected with a key. */
+    public boolean canLink() {
+        return state == State.NOT_CONFIGURED || state == State.KEY_REJECTED || (state == State.CONNECTED && !linked);
+    }
+
+    /** Whether the panel offers "Unlink": connected through a linked account. */
+    public boolean canUnlink() {
+        return state == State.CONNECTED && linked;
     }
 
     /**
@@ -110,6 +151,9 @@ public final class ConnectionStatus {
         if (state == State.CHECKING) {
             return "Loading events...";
         }
+        if (state == State.LINKING) {
+            return "Waiting for you to approve the link on bingoscape.org...";
+        }
         return detail;
     }
 
@@ -130,6 +174,14 @@ public final class ConnectionStatus {
                     + ". Drops you auto-submit need a manual review.";
         }
         return null;
+    }
+
+    /** "bingoscape.org/link" for "https://bingoscape.org/link". */
+    private static String displayUrl(String url) {
+        if (isBlank(url)) {
+            return "bingoscape.org/link";
+        }
+        return url.replaceFirst("^https?://", "");
     }
 
     private String displayName() {
