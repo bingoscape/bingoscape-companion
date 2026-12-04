@@ -34,6 +34,7 @@ import org.bingoscape.board.BoardState;
 import org.bingoscape.board.ScreenshotPreviewDialog;
 import org.bingoscape.notifications.BoardNotifications;
 import org.bingoscape.notifications.Notification;
+import org.bingoscape.services.EventActivity;
 import org.bingoscape.services.ApiKeys;
 import org.bingoscape.services.BingoScapeApiService;
 import org.bingoscape.ui.ConnectionStatus;
@@ -221,6 +222,8 @@ public class BingoScapePlugin extends Plugin {
             return bingo != null && bingo.getId() != null && bingo.getBingoType() == BingoType.BATTLESHIP
                     ? bingo.getId().toString() : null;
         });
+        // No running event: no stream, and the feed is polled once a minute
+        teamDropPoller.configureActivity(() -> EventActivity.hasActiveEvent(activeEvents, new Date()));
         updateTeamDropPolling(false);
 
         connect();
