@@ -173,6 +173,11 @@ public class BingoScapeApiService {
         fetchFeed(FEED_PATH, "team feed", cursor, limit, TeamFeedResponse.class, onSuccess, onError);
     }
 
+    /** Reads the JSON data of a stream event; null when it is not readable. */
+    public <T> T readJson(String json, Class<T> type) {
+        return parseQuietly(json, type);
+    }
+
     /** Receives the events of the live team stream. Called on an OkHttp thread. */
     public interface TeamStreamListener {
         void onEvent(String name, String id, String data);

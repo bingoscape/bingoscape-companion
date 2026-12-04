@@ -32,7 +32,14 @@ Advanced: older setups paste an API key (bingoscape.org, Profile > RuneLite > Ad
 Configuration > BingoScape > Connection > API Key. Linking replaces that key; pasting a key replaces the link.
 
 If the game account you are logged in on is not the RSN on your BingoScape profile, the panel warns you:
-the server then leaves drops you auto-submit for a manual review instead of approving them.
+the server then leaves drops you auto-submit for a manual review instead of approving them. Accounts you
+play on a linked RuneLite are linked to you (bingoscape.org, Profile > RuneLite > Game accounts); once you
+linked one, drops from accounts that are not linked wait for a review. A screenshot that was already
+submitted in the event is never approved automatically.
+
+Teammates' drops and completed tiles arrive live when the server offers it (a stream the plugin keeps
+open); otherwise, or when the stream keeps failing, the plugin polls. While none of your events is running
+it checks only once a minute.
 
 ## How to Use
 
