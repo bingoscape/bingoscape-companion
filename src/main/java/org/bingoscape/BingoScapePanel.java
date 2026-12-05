@@ -16,6 +16,7 @@ import org.bingoscape.ui.ConnectionStatus;
 import org.bingoscape.ui.TileStatusStyle;
 import org.bingoscape.ui.components.CardPanel;
 import org.bingoscape.ui.components.FlatButton;
+import org.bingoscape.ui.components.FullWidthPanel;
 import org.bingoscape.ui.components.Pill;
 import org.bingoscape.ui.components.ProgressBar;
 
@@ -73,7 +74,8 @@ public class BingoScapePanel extends PluginPanel {
     private final JLabel accountWarningLabel = new JLabel();
     private final JPanel connectionSection = new JPanel();
     // Account link controls; which are shown follows the connection status
-    private final JPanel linkActions = new JPanel(new GridLayout(1, 0, GAP, 0));
+    // Starts empty and gets its buttons later, so its height follows its content (not fixed when built)
+    private final FullWidthPanel linkActions = new FullWidthPanel(new GridLayout(1, 0, GAP, 0));
     private final FlatButton linkButton = new FlatButton("Link account");
     private final FlatButton openLinkPageButton = new FlatButton("Open browser");
     private final FlatButton cancelLinkButton = new FlatButton("Cancel");
@@ -175,11 +177,11 @@ public class BingoScapePanel extends PluginPanel {
         openLinkPageButton.setToolTipText("Open the page where you approve the code");
         openLinkPageButton.addActionListener(e -> plugin.openLinkPage());
         cancelLinkButton.addActionListener(e -> plugin.cancelLink());
-        unlinkButton.setToolTipText("Forget the link on this computer");
+        unlinkButton.setToolTipText("Unlink this RuneLite from your bingoscape.org account");
         unlinkButton.addActionListener(e -> plugin.unlink());
         linkActions.setBackground(ColorScheme.DARK_GRAY_COLOR);
         linkActions.setBorder(new EmptyBorder(GAP, 0, 0, 0));
-        connectionSection.add(fullWidth(linkActions));
+        connectionSection.add(linkActions);
         applyConnection(ConnectionStatus.checking(), null, null);
     }
 
