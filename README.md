@@ -25,11 +25,15 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 4. Select an event and bingo board to start participating
 
 Linking stores a short-lived access token and a refresh token (secret config, not shown); the plugin renews
-them by itself. "Unlink" in the panel forgets them on this computer; unlink the device on bingoscape.org
-(Profile > RuneLite) to end it for good.
+them by itself. "Unlink" in the panel ends the link on bingoscape.org and forgets it on this computer (if
+the server cannot be reached, unlink the device on bingoscape.org, Profile > RuneLite).
 
-Advanced: older setups paste an API key (bingoscape.org, Profile > RuneLite > Advanced) into RuneLite >
-Configuration > BingoScape > Connection > API Key. Linking replaces that key; pasting a key replaces the link.
+Advanced (deprecated): older setups paste an API key (bingoscape.org, Profile > RuneLite > Advanced) into
+RuneLite > Configuration > BingoScape > Connection > API Key. Keys still work, but the panel and chat ask you
+to "Link account" instead. Linking replaces that key; pasting a key replaces the link.
+
+When bingoscape.org needs a newer plugin than the one installed, the panel shows "Update required" and the
+plugin stops talking to the server until RuneLite updates it.
 
 If the game account you are logged in on is not the RSN on your BingoScape profile, the panel warns you:
 the server then leaves drops you auto-submit for a manual review instead of approving them. Accounts you

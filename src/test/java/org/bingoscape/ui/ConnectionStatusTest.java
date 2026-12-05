@@ -139,4 +139,44 @@ public class ConnectionStatusTest {
 
         assertTrue(status.accountWarning("Main").contains("RSN"));
     }
+
+    // ------------------------------------------------------------ phase 3: legacy keys and updates
+
+    @Test
+    public void aLegacyKeyConnectionAsksToLinkInstead() {
+        ConnectionStatus status = ConnectionStatus.connected(user("kaffeed", "Iron Kaff"), false);
+
+        assertTrue(status.legacyKeyWarning().contains("legacy API key"));
+        assertTrue(status.legacyKeyWarning().contains("Link account"));
+    }
+
+    @Test
+    public void aLinkedConnectionHasNoLegacyKeyWarning() {
+        assertNull(ConnectionStatus.connected(user("kaffeed", null), true).legacyKeyWarning());
+        assertNull(ConnectionStatus.checking().legacyKeyWarning());
+    }
+
+    @Test
+    public void anOutdatedPluginShowsUpdateRequired() {
+        ConnectionStatus status = ConnectionStatus.updateRequired("1.5.0");
+
+        assertEquals(ConnectionStatus.State.UPDATE_REQUIRED, status.getState());
+        assertEquals("Update required", status.headline(null));
+        assertTrue(status.detail(), status.detail().contains("1.5.0"));
+        assertTrue(status.isProblem());
+        assertFalse(status.canLink());
+        assertFalse(status.canUnlink());
+        assertEquals(status.detail(), status.emptyEventsMessage());
+    }
+
+    @Test
+    public void theServerRefusingAnOldPluginShowsUpdateRequired() {
+        ApiError error = ApiResponses.fromHttp(426,
+                "{\"error\":\"too old\",\"code\":\"plugin_update_required\",\"minPluginVersion\":\"1.5.0\"}",
+                null, new com.google.gson.Gson());
+
+        assertEquals(ApiError.CODE_UPDATE_REQUIRED, error.getCode());
+        assertTrue(error.getMessage(), error.getMessage().contains("1.5.0"));
+        assertEquals(ConnectionStatus.State.UPDATE_REQUIRED, ConnectionStatus.fromError(error).getState());
+    }
 }

@@ -181,6 +181,8 @@ public class BingoScapePlugin extends Plugin {
     private boolean isLoggedIn;
     // Who the API key belongs to, or why there is no connection; shown in the panel
     private volatile ConnectionStatus connectionStatus = ConnectionStatus.checking();
+    // The "legacy API key" chat warning is shown once per session
+    private volatile boolean legacyKeyWarningShown;
     // Bumped on every connect(), so answers of an older key are ignored
     private final java.util.concurrent.atomic.AtomicInteger connectGeneration = new java.util.concurrent.atomic.AtomicInteger();
     // Event, bingo and team the team drop feed is baselined for
@@ -247,12 +249,45 @@ public class BingoScapePlugin extends Plugin {
         }
 
         setConnectionStatus(ConnectionStatus.checking());
+        // The server's minimum plugin version first: an outdated plugin stops here. A server without
+        // /v1/meta (or no answer) does not block; the key check then reports what is wrong.
+        apiService.fetchMeta(
+            meta -> {
+                if (generation != connectGeneration.get()) {
+                    return;
+                }
+                if (meta != null && meta.requiresUpdate(PluginVersion.VERSION)) {
+                    log.warn("BingoScape requires plugin {} or newer; this is {}", meta.getMinPluginVersion(), PluginVersion.VERSION);
+                    ConnectionStatus status = ConnectionStatus.updateRequired(meta.getMinPluginVersion());
+                    setConnectionStatus(status);
+                    clearEvents();
+                    teamDropPoller.stop();
+                    showErrorMessage(status.detail());
+                    return;
+                }
+                verifyConnection(generation);
+            },
+            error -> {
+                if (generation == connectGeneration.get()) {
+                    verifyConnection(generation);
+                }
+            });
+    }
+
+    private void verifyConnection(int generation) {
         apiService.verifyKey(
             auth -> {
                 if (generation != connectGeneration.get()) {
                     return;
                 }
-                setConnectionStatus(ConnectionStatus.connected(auth.getUser(), apiService.isLinked()));
+                ConnectionStatus connected = ConnectionStatus.connected(auth.getUser(), apiService.isLinked());
+                setConnectionStatus(connected);
+                String legacy = connected.legacyKeyWarning();
+                if (legacy != null && !legacyKeyWarningShown) {
+                    // Once per session: legacy keys still work, but linking replaces them
+                    legacyKeyWarningShown = true;
+                    showErrorMessage(legacy);
+                }
                 loadEvents(generation);
             },
             error -> {
@@ -327,11 +362,20 @@ public class BingoScapePlugin extends Plugin {
         connect();
     }
 
-    /** Forgets the link on this computer; the device stays listed on the website until unlinked there. */
+    /**
+     * Ends the link on the server and forgets it on this computer. When the server cannot be told (offline,
+     * an older server), the device stays listed on the website until unlinked there.
+     */
     public void unlink() {
-        apiService.unlink();
-        showSuccessMessage("Unlinked on this computer. To remove it from your account too, unlink it on "
-                + "bingoscape.org (Profile > RuneLite).");
+        apiService.revokeLink(error -> {
+            if (error == null) {
+                showSuccessMessage("Unlinked. This RuneLite was removed from your bingoscape.org account.");
+            } else {
+                log.warn("Ending the link on the server failed ({}): {}", error.getCode(), error.getMessage());
+                showSuccessMessage("Unlinked on this computer. To remove it from your account too, unlink it on "
+                        + "bingoscape.org (Profile > RuneLite).");
+            }
+        });
         updateTeamDropPolling(true);
         connect();
     }
@@ -404,6 +448,9 @@ public class BingoScapePlugin extends Plugin {
         ConnectionStatus status = connectionStatus;
         clientThread.invokeLater(() -> {
             String warning = status.accountWarning(isLoggedIn ? getAccountName() : null);
+            if (warning == null) {
+                warning = status.legacyKeyWarning();
+            }
             panel.updateConnection(status, teamName, warning);
         });
     }
