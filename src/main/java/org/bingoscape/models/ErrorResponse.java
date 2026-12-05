@@ -7,4 +7,6 @@ import lombok.Data;
 public class ErrorResponse {
     private String error;
     private String code;
+    /** With code plugin_update_required: the oldest plugin version the server accepts. */
+    private String minPluginVersion;
 }

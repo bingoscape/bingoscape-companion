@@ -39,6 +39,17 @@ public final class ApiResponses {
                         + "Reset 'Server URL' to https://bingoscape.org in the plugin settings.", -1);
     }
 
+    /** This plugin is older than {@code minVersion} (may be null when unknown). */
+    public static ApiError updateRequired(int status, String minVersion) {
+        return new ApiError(status, ApiError.CODE_UPDATE_REQUIRED, updateRequiredMessage(minVersion), -1);
+    }
+
+    public static String updateRequiredMessage(String minVersion) {
+        String version = minVersion == null || minVersion.trim().isEmpty() ? "the latest version" : "version " + minVersion + " or newer";
+        return "This BingoScape plugin is too old. Update it to " + version
+                + " (RuneLite > Plugin Hub, or restart RuneLite to update).";
+    }
+
     public static ApiError invalidResponse(int status) {
         return new ApiError(status, ApiError.CODE_INVALID_RESPONSE,
                 "BingoScape sent an answer the plugin could not read. Try again later or update the plugin.", -1);
@@ -75,6 +86,9 @@ public final class ApiResponses {
         String serverMessage = parsed == null ? null : parsed.getError();
         long retryAfterSeconds = parseRetryAfter(retryAfter);
 
+        if (status == 426 || ApiError.CODE_UPDATE_REQUIRED.equals(code)) {
+            return updateRequired(status, parsed == null ? null : parsed.getMinPluginVersion());
+        }
         if (status == 401) {
             String keyCode = code != null ? code : ApiError.CODE_KEY_UNKNOWN;
             return new ApiError(status, keyCode, keyRejectedMessage(keyCode), retryAfterSeconds);

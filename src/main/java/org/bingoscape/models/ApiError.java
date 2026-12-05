@@ -28,6 +28,8 @@ public class ApiError {
     public static final String CODE_TOKEN_EXPIRED = "token_expired";
     /** The account link ended (unlinked on the website, or the refresh token was refused): link again. */
     public static final String CODE_LINK_ENDED = "link_ended";
+    /** This plugin version is older than the server supports (426, or the minimum in /v1/meta): update it. */
+    public static final String CODE_UPDATE_REQUIRED = "plugin_update_required";
 
     private final int statusCode;
     private final String code;
