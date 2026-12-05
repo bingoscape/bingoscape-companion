@@ -72,6 +72,7 @@ public class BingoScapeApiService {
     static final String DEVICE_REFRESH_PATH = "/api/runelite/v1/device/refresh";
     static final String ME_PATH = "/api/runelite/v1/me";
     static final String META_PATH = "/api/runelite/v1/meta";
+    static final String REVOKE_PATH = "/api/runelite/v1/device/revoke";
     static final String FEED_PATH = "/api/runelite/v1/feed";
     static final String STREAM_PATH = "/api/runelite/v1/stream";
     /** The server sends a heartbeat every 15 seconds; silence for longer than this means the stream is dead. */
@@ -401,6 +402,29 @@ public class BingoScapeApiService {
     /** Forgets the linked account's tokens on this computer. */
     public void unlink() {
         clearTokens();
+    }
+
+    /**
+     * "Unlink": ends the link on the server ({@code POST /v1/device/revoke} with the refresh token) and
+     * forgets the tokens here whatever the server answers. {@code onDone} gets null when the server ended the
+     * link (or there was none), else the error (the device then stays listed on the website).
+     */
+    public void revokeLink(Consumer<ApiError> onDone) {
+        String refreshToken = ApiKeys.normalize(config.refreshToken());
+        clearTokens();
+        if (refreshToken.isEmpty()) {
+            onDone.accept(null);
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.addProperty("refreshToken", refreshToken);
+        postWithoutCredential(REVOKE_PATH, body, "revoke link", (status, text) -> {
+            if (status >= 200 && status < 300) {
+                onDone.accept(null);
+            } else {
+                onDone.accept(ApiResponses.fromHttp(status, text, null, gson));
+            }
+        }, onDone);
     }
 
     /**
