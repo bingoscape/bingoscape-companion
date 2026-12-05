@@ -20,6 +20,20 @@ public final class AutoSubmissionMessages {
         if ("no_profile_rsn".equals(reason)) {
             return prefix + ": set your RSN on your bingoscape.org profile to get drops approved automatically.";
         }
+        if ("no_plugin_rsn".equals(reason)) {
+            return prefix + ": the plugin could not read your account name.";
+        }
+        if ("account_not_linked".equals(reason)) {
+            return prefix + ": this game account is not linked to you. Link it at bingoscape.org/profile/runelite "
+                    + "to get its drops approved automatically.";
+        }
+        if ("account_of_other_user".equals(reason)) {
+            return prefix + ": this game account is linked to another player.";
+        }
+        if ("duplicate_image".equals(reason)) {
+            return prefix + ": the same screenshot was already submitted in this event.";
+        }
+        // Reasons a newer server may add still read as a plain review.
         return prefix + ".";
     }
 
