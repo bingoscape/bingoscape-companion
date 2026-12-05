@@ -3,6 +3,7 @@ package org.bingoscape.ui;
 import org.bingoscape.models.ApiError;
 import org.bingoscape.models.DeviceCode;
 import org.bingoscape.models.User;
+import org.bingoscape.services.ApiResponses;
 
 import java.util.Locale;
 
@@ -13,7 +14,7 @@ import java.util.Locale;
  */
 public final class ConnectionStatus {
     public enum State {
-        NOT_CONFIGURED, CHECKING, LINKING, CONNECTED, KEY_REJECTED, UNTRUSTED_SERVER, UNREACHABLE, ERROR
+        NOT_CONFIGURED, CHECKING, LINKING, CONNECTED, KEY_REJECTED, UNTRUSTED_SERVER, UNREACHABLE, UPDATE_REQUIRED, ERROR
     }
 
     private final State state;
@@ -65,8 +66,17 @@ public final class ConnectionStatus {
         return new ConnectionStatus(State.CONNECTED, null, null, user, linked, null);
     }
 
+    /** This plugin is older than the server's minimum version ({@code minVersion}, may be null). */
+    public static ConnectionStatus updateRequired(String minVersion) {
+        return new ConnectionStatus(State.UPDATE_REQUIRED, "Update required",
+                ApiResponses.updateRequiredMessage(minVersion), null);
+    }
+
     public static ConnectionStatus fromError(ApiError error) {
         String code = error.getCode();
+        if (ApiError.CODE_UPDATE_REQUIRED.equals(code)) {
+            return new ConnectionStatus(State.UPDATE_REQUIRED, "Update required", error.getMessage(), null);
+        }
         if (ApiError.CODE_KEY_MISSING.equals(code)) {
             return notConfigured();
         }
@@ -155,6 +165,18 @@ public final class ConnectionStatus {
             return "Waiting for you to approve the link on bingoscape.org...";
         }
         return detail;
+    }
+
+    /**
+     * A warning while connected with a legacy API key: keys are deprecated (they still work), linking replaces
+     * them. Null when linked or not connected.
+     */
+    public String legacyKeyWarning() {
+        if (state != State.CONNECTED || linked) {
+            return null;
+        }
+        return "You are using a legacy API key. Press 'Link account' to link this RuneLite instead; "
+                + "then revoke the key on bingoscape.org.";
     }
 
     /**
