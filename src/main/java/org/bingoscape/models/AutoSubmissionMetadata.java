@@ -36,6 +36,18 @@ public class AutoSubmissionMetadata {
     private String accountName;
 
     /**
+     * RuneLite {@code client.getAccountHash()} of the logged-in account, as text (a JSON number would lose
+     * precision on the server). Null when not logged in.
+     */
+    private String accountHash;
+
+    /**
+     * Identifies the in-game event this submission is for, so a resend is recognised by the server and
+     * answered with the first submission instead of creating another one.
+     */
+    private String clientEventId;
+
+    /**
      * The type of source (e.g., "NPC loot", "Pickpocket", "Event reward").
      */
     private String sourceType;

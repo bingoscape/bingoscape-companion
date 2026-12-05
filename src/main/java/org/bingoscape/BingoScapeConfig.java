@@ -12,7 +12,10 @@ import net.runelite.client.config.Units;
 public interface BingoScapeConfig extends Config {
     String CONFIG_GROUP = "bingoscape";
 
-    @ConfigItem(keyName = "apiKey", name = "API Key", description = "Your BingoScape API key", secret = true)
+    @ConfigSection(name = "Connection", description = "How the plugin connects to BingoScape", position = 0)
+    String connectionSection = "connection";
+
+    @ConfigItem(keyName = "apiKey", name = "API Key (advanced)", description = "Only for older setups: a BingoScape API key (starts with bsn_). Normally press 'Link account' in the BingoScape panel instead; linking replaces this key", secret = true, section = connectionSection, position = 0)
     default String apiKey() {
         return "";
     }
@@ -20,9 +23,30 @@ public interface BingoScapeConfig extends Config {
     @ConfigItem(keyName = "apiKey", name = "API Key", description = "Your BingoScape API key")
     void apiKey(String key);
 
-    @ConfigItem(keyName = "apiBaseUrl", name = "API Base URL", description = "The base URL for the BingoScape API")
+    @ConfigItem(keyName = "accessToken", name = "Access Token", description = "Set by 'Link account'", secret = true, hidden = true)
+    default String accessToken() {
+        return "";
+    }
+
+    @ConfigItem(keyName = "accessToken", name = "Access Token", description = "Set by 'Link account'")
+    void accessToken(String token);
+
+    @ConfigItem(keyName = "refreshToken", name = "Refresh Token", description = "Set by 'Link account'", secret = true, hidden = true)
+    default String refreshToken() {
+        return "";
+    }
+
+    @ConfigItem(keyName = "refreshToken", name = "Refresh Token", description = "Set by 'Link account'")
+    void refreshToken(String token);
+
+    @ConfigItem(keyName = "apiBaseUrl", name = "Server URL", description = "The BingoScape server. Only change this for development: your API key is only sent to bingoscape.org, staging.bingoscape.org and localhost unless 'Allow Custom Server' is on", section = connectionSection, position = 1)
     default String apiBaseUrl() {
         return "https://bingoscape.org";
+    }
+
+    @ConfigItem(keyName = "allowCustomServer", name = "Allow Custom Server", description = "Developers only: send your API key to a Server URL that is not bingoscape.org. Anyone running that server can use your key", warning = "Your API key will be sent to the custom Server URL. Only do this for a server you run yourself. Continue?", section = connectionSection, position = 2)
+    default boolean allowCustomServer() {
+        return false;
     }
 
     @ConfigItem(keyName = "showCodephraseOverlay", name = "Show Bingo Codephrase Overlay", description = "Display the codephrase for the currently selected bingo as an overlay")

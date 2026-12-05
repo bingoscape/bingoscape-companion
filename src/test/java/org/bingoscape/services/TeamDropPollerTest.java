@@ -319,4 +319,17 @@ public class TeamDropPollerTest {
 
         assertEquals(1, batch.shown.size());
     }
+
+    @Test
+    public void pollsForALinkedAccountWithoutAnApiKey() {
+        TestConfig config = new TestConfig();
+        config.apiKey = "";
+        BingoScapeApiService api = new BingoScapeApiService(new FakeHttp().client(), new Gson(), config);
+        TeamDropPoller linkedPoller = new TeamDropPoller(api, config, null, null, null, null, null);
+
+        assertFalse(linkedPoller.isEnabled());
+        config.accessToken = "bsa_a";
+        config.refreshToken = "bsr_r";
+        assertTrue(linkedPoller.isEnabled());
+    }
 }

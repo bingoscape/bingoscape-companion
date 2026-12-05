@@ -6,7 +6,7 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 
 ## Features
 
-- Connect to BingoScape events using your API key
+- Link the plugin to your bingoscape.org account with a code (no key to copy)
 - View and participate in active bingo events
 - Display bingo boards with customizable tiles
 - Submit screenshots as evidence for completed tasks
@@ -18,9 +18,32 @@ A RuneLite plugin for participating in Bingo events with your clan or friends in
 ## Getting Started
 
 1. Install the BingoScape plugin from the RuneLite Plugin Hub
-2. Enter your BingoScape API key in the plugin configuration
-3. Access the BingoScape panel from the side navigation menu
+2. Open the BingoScape side panel and press "Link account". The panel shows a code like `K7Q-4MX` and your
+   browser opens bingoscape.org/link with it
+3. Sign in on bingoscape.org, check the code and approve. The panel then shows
+   "Connected as {name} (RSN {rsn}) · Team {team}", or why it cannot connect
 4. Select an event and bingo board to start participating
+
+Linking stores a short-lived access token and a refresh token (secret config, not shown); the plugin renews
+them by itself. "Unlink" in the panel ends the link on bingoscape.org and forgets it on this computer (if
+the server cannot be reached, unlink the device on bingoscape.org, Profile > RuneLite).
+
+Advanced (deprecated): older setups paste an API key (bingoscape.org, Profile > RuneLite > Advanced) into
+RuneLite > Configuration > BingoScape > Connection > API Key. Keys still work, but the panel and chat ask you
+to "Link account" instead. Linking replaces that key; pasting a key replaces the link.
+
+When bingoscape.org needs a newer plugin than the one installed, the panel shows "Update required" and the
+plugin stops talking to the server until RuneLite updates it.
+
+If the game account you are logged in on is not the RSN on your BingoScape profile, the panel warns you:
+the server then leaves drops you auto-submit for a manual review instead of approving them. Accounts you
+play on a linked RuneLite are linked to you (bingoscape.org, Profile > RuneLite > Game accounts); once you
+linked one, drops from accounts that are not linked wait for a review. A screenshot that was already
+submitted in the event is never approved automatically.
+
+Teammates' drops and completed tiles arrive live when the server offers it (a stream the plugin keeps
+open); otherwise, or when the stream keeps failing, the plugin polls. While none of your events is running
+it checks only once a minute.
 
 ## How to Use
 
@@ -89,10 +112,22 @@ keeps what it has. The board endpoint allows 60 requests a minute per user.
 
 ## Configuration Options
 
-- **API Key**: Your BingoScape authentication key
-- **API Base URL**: The URL for the BingoScape service
+Connection:
+
+- **API Key (advanced)**: A BingoScape API key (starts with `bsn_`), only needed without "Link account".
+  Surrounding spaces are removed; the key is checked with the server as soon as it changes
+- **Server URL** (`apiBaseUrl`): The BingoScape server. The key is only sent to `https://bingoscape.org`,
+  `https://staging.bingoscape.org` and localhost
+- **Allow Custom Server** (`allowCustomServer`): Developers only: also send the key to another Server URL (default off)
+
+Other:
+
 - **Show Notifications**: Enable/disable notifications for bingo updates
 - **Show Bingo Codephrase Overlay**: Display the current bingo's codephrase on screen
+
+Auto-submissions report their outcome in chat: approved, sent for review (and why), or failed with the reason.
+Each request carries the plugin version (`X-BingoScape-Plugin` header); auto-submissions also send the account
+hash and an id for the drop, so a drop sent twice is only submitted once.
 
 Bingo Board:
 
