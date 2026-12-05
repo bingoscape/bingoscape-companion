@@ -250,4 +250,46 @@ public class DeviceLinkApiTest {
         assertEquals("", config.refreshToken);
         assertFalse(api.isLinked());
     }
+
+    // ------------------------------------------------------------ unlinking on the server
+
+    private ApiError revoke() throws Exception {
+        CompletableFuture<ApiError> result = new CompletableFuture<>();
+        api.revokeLink(result::complete);
+        return FakeHttp.await(result);
+    }
+
+    @Test
+    public void unlinkingEndsTheLinkOnTheServerWithTheRefreshToken() throws Exception {
+        linked();
+        server.respond(200, "{\"revoked\":true}");
+
+        assertNull(revoke());
+
+        assertEquals("/api/runelite/v1/device/revoke", server.lastRequest().url().encodedPath());
+        assertEquals("{\"refreshToken\":\"bsr_old\"}", server.lastRequestBody());
+        assertNull(server.lastRequest().header("Authorization"));
+        assertFalse(api.isLinked());
+        assertEquals("", config.accessToken);
+    }
+
+    @Test
+    public void unlinkingForgetsTheTokensEvenWhenTheServerCannotBeReached() throws Exception {
+        linked();
+        server.fail(new java.io.IOException("offline"));
+
+        ApiError error = revoke();
+
+        assertEquals(ApiError.CODE_NETWORK, error.getCode());
+        assertFalse(api.isLinked());
+    }
+
+    @Test
+    public void unlinkingWithoutALinkSendsNothing() throws Exception {
+        config.refreshToken = "";
+
+        assertNull(revoke());
+
+        assertTrue(server.requests.isEmpty());
+    }
 }
