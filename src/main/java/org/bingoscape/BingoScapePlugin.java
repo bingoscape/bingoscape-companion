@@ -155,6 +155,7 @@ public class BingoScapePlugin extends Plugin {
     private BoardState boardState;
 
     @Inject
+    @Getter
     private TileImageCache tileImageCache;
 
     // Plugin components
