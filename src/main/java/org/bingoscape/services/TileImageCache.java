@@ -24,14 +24,21 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Non-blocking cache for tile header images (usually OSRS wiki URLs).
+ * Non-blocking cache for tile header images.
  * Lookups never block: a miss starts a background download or scale and returns null,
  * so callers can poll from the render loop every frame.
+ * <p>
+ * The URLs come from server data, and the plugin hub lets a plugin connect only to its own server: an image is
+ * downloaded only when it is a relative path or resolves to a server {@link ServerTrust} trusts (https on
+ * bingoscape.org, or localhost). Anything else counts as no image and is never requested. Redirects are not
+ * followed, so a trusted URL cannot send the request on to another host. The server names OSRS Wiki images by
+ * their cached route ({@code /api/osrs-image/...}).
  */
 @Slf4j
 @Singleton
@@ -49,12 +56,16 @@ public class TileImageCache {
     private final Map<String, BufferedImage> sources = Collections.synchronizedMap(lruMap(MAX_SOURCES));
     private final Map<String, BufferedImage> scaled = Collections.synchronizedMap(lruMap(MAX_SCALED));
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private final Map<String, CompletableFuture<BufferedImage>> waiters = new ConcurrentHashMap<>();
     private final Map<String, Long> failedAt = new ConcurrentHashMap<>();
     private final AtomicInteger generation = new AtomicInteger();
 
     @Inject
     public TileImageCache(OkHttpClient httpClient, ScheduledExecutorService executor, BingoScapeConfig config) {
-        this.httpClient = httpClient;
+        this.httpClient = httpClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build();
         this.executor = executor;
         this.config = config;
     }
@@ -90,6 +101,33 @@ public class TileImageCache {
     }
 
     /**
+     * The downloaded (unscaled) image, once it is there: completes with null when the URL may not be downloaded
+     * or the download fails. For callers outside the render loop; it shares downloads with {@link #getScaled}.
+     */
+    public CompletableFuture<BufferedImage> load(String url) {
+        String resolved = resolve(url);
+        if (resolved == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        BufferedImage source = sources.get(resolved);
+        if (source != null) {
+            return CompletableFuture.completedFuture(source);
+        }
+
+        CompletableFuture<BufferedImage> future = waiters.computeIfAbsent(resolved, k -> new CompletableFuture<>());
+        fetch(resolved);
+        return future;
+    }
+
+    /**
+     * Whether the plugin may download this image at all. False means the tile is shown as if it had no image.
+     */
+    public boolean isDownloadable(String url) {
+        return resolve(url) != null;
+    }
+
+    /**
      * Returns the downloaded (unscaled) image if available, without scheduling anything.
      */
     public BufferedImage getSource(String url) {
@@ -109,7 +147,9 @@ public class TileImageCache {
     public void prefetch(Collection<String> urls) {
         for (String url : urls) {
             String resolved = resolve(url);
-            if (resolved != null && !sources.containsKey(resolved)) {
+            if (resolved == null) {
+                log.debug("Not downloading tile image {}: not on the BingoScape server", url);
+            } else if (!sources.containsKey(resolved)) {
                 fetch(resolved);
             }
         }
@@ -124,7 +164,12 @@ public class TileImageCache {
     }
 
     private void fetch(String url) {
-        if (hasFailed(url) || !inFlight.add(url)) {
+        BufferedImage cached = sources.get(url);
+        if (cached != null || hasFailed(url)) {
+            completeWaiters(url, cached);
+            return;
+        }
+        if (!inFlight.add(url)) {
             return;
         }
 
@@ -132,6 +177,7 @@ public class TileImageCache {
         if (httpUrl == null) {
             markFailed(url);
             inFlight.remove(url);
+            completeWaiters(url, null);
             return;
         }
 
@@ -143,10 +189,12 @@ public class TileImageCache {
                 log.debug("Failed to download tile image {}", url, e);
                 markFailed(url);
                 inFlight.remove(url);
+                completeWaiters(url, null);
             }
 
             @Override
             public void onResponse(Call call, Response response) {
+                BufferedImage loaded = null;
                 try (ResponseBody body = response.body()) {
                     if (!response.isSuccessful() || body == null || body.contentLength() > MAX_DOWNLOAD_BYTES) {
                         log.debug("Tile image {} not usable (HTTP {})", url, response.code());
@@ -162,8 +210,9 @@ public class TileImageCache {
                         return;
                     }
 
+                    loaded = downscale(image);
                     if (generation.get() == startGeneration) {
-                        sources.put(url, downscale(image));
+                        sources.put(url, loaded);
                         failedAt.remove(url);
                     }
                 } catch (IOException e) {
@@ -171,9 +220,17 @@ public class TileImageCache {
                     markFailed(url);
                 } finally {
                     inFlight.remove(url);
+                    completeWaiters(url, loaded);
                 }
             }
         });
+    }
+
+    private void completeWaiters(String url, BufferedImage image) {
+        CompletableFuture<BufferedImage> waiter = waiters.remove(url);
+        if (waiter != null) {
+            waiter.complete(image);
+        }
     }
 
     private void scheduleScale(String key, BufferedImage source, int maxWidth, int maxHeight) {
@@ -196,28 +253,23 @@ public class TileImageCache {
         });
     }
 
+    /**
+     * The absolute URL to download, or null when the plugin may not download it: the URL is resolved against the
+     * configured Server URL (so a relative path goes there, and {@code //host/...} to that host) and must then be
+     * on a server {@link ServerTrust} trusts.
+     */
     private String resolve(String url) {
         if (url == null || url.trim().isEmpty()) {
             return null;
         }
 
-        String trimmed = url.trim();
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return trimmed;
-        }
-        if (trimmed.startsWith("//")) {
-            return "https:" + trimmed;
-        }
-
-        // Relative path: resolve against the configured API base URL
         String base = config.apiBaseUrl();
-        if (base == null || base.isEmpty()) {
+        HttpUrl baseUrl = base == null ? null : HttpUrl.parse(base.trim());
+        HttpUrl resolved = baseUrl == null ? null : baseUrl.resolve(url.trim());
+        if (resolved == null || !ServerTrust.isTrusted(resolved.toString())) {
             return null;
         }
-        if (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
-        }
-        return base + (trimmed.startsWith("/") ? "" : "/") + trimmed;
+        return resolved.toString();
     }
 
     private void markFailed(String url) {

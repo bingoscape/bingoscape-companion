@@ -12,15 +12,13 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ConcurrentHashMap;
-import javax.imageio.ImageIO;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 
 public class BingoBoardWindow extends JFrame {
@@ -29,6 +27,8 @@ public class BingoBoardWindow extends JFrame {
     private static final int PADDING = 10;
     private static final int SPACING = 4;
     private static final int IMAGE_LOADING_THREADS = 4;
+    // The cache gives up on a download after OkHttp's own timeouts; this only bounds the wait of a window thread
+    private static final int IMAGE_TIMEOUT_SECONDS = 30;
 
     private final BingoScapePlugin plugin;
     private final JPanel bingoBoard;
@@ -292,8 +292,8 @@ public class BingoBoardWindow extends JFrame {
         // Create tooltip with extended information
         panel.setToolTipText(createDetailedTooltip(tile));
 
-        // Add image if available, otherwise show title
-        if (tile.getHeaderImage() != null && !tile.getHeaderImage().isEmpty()) {
+        // Add image if available (and on a host the plugin may download from), otherwise show title
+        if (plugin.getTileImageCache().isDownloadable(tile.getHeaderImage())) {
             loadTileImage(panel, tile, tileSize);
         } else {
             JLabel titleLabel = new JLabel("<html><center>" + tile.getTitle() + "</center></html>", SwingConstants.CENTER);
@@ -481,9 +481,8 @@ public class BingoBoardWindow extends JFrame {
             }
 
             try {
-                // Fetch the image
-                URL url = new URL(imageUrl);
-                BufferedImage originalImage = ImageIO.read(url);
+                // Fetch the image through the shared cache, which only contacts the BingoScape server
+                BufferedImage originalImage = plugin.getTileImageCache().load(imageUrl).get(IMAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
                 if (originalImage != null) {
                     // Create a separate thread for the CPU-intensive scaling operation
@@ -511,7 +510,7 @@ public class BingoBoardWindow extends JFrame {
                 } else {
                     handleImageLoadError(panel, imageLabel, tile);
                 }
-            } catch (IOException e) {
+            } catch (Exception e) {
                 handleImageLoadError(panel, imageLabel, tile);
             }
         });
@@ -711,7 +710,7 @@ public class BingoBoardWindow extends JFrame {
         imagePanel.setBackground(ColorScheme.DARKER_GRAY_COLOR);
         imagePanel.setPreferredSize(new Dimension(150, 150));
 
-        if (tile.getHeaderImage() != null && !tile.getHeaderImage().isEmpty()) {
+        if (plugin.getTileImageCache().isDownloadable(tile.getHeaderImage())) {
             // Create a label with loading state
             JLabel imageLabel = new JLabel("Loading...");
             imageLabel.setHorizontalAlignment(JLabel.CENTER);
@@ -734,9 +733,8 @@ public class BingoBoardWindow extends JFrame {
                 }
 
                 try {
-                    // Fetch image in network thread
-                    URL url = new URL(imageUrl);
-                    BufferedImage originalImage = ImageIO.read(url);
+                    // Fetch the image through the shared cache, which only contacts the BingoScape server
+                    BufferedImage originalImage = plugin.getTileImageCache().load(imageUrl).get(IMAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
                     if (originalImage != null) {
                         // Process image in separate thread
@@ -767,7 +765,7 @@ public class BingoBoardWindow extends JFrame {
                             imageLabel.setForeground(Color.WHITE);
                         });
                     }
-                } catch (IOException e) {
+                } catch (Exception e) {
                     SwingUtilities.invokeLater(() -> {
                         imageLabel.setText(tile.getTitle());
                         imageLabel.setForeground(Color.WHITE);

@@ -109,7 +109,8 @@ final class TileDetailsView {
 
         // Header image on the right (not scrolled)
         int contentBottom = buttonY - BUTTON_GAP;
-        boolean hasImage = images != null && tile.getHeaderImage() != null && !tile.getHeaderImage().trim().isEmpty();
+        // An image the plugin may not download (another host) is shown as no image, not as an empty box
+        boolean hasImage = images != null && images.isDownloadable(tile.getHeaderImage());
         int imageSize = hasImage ? Math.min(IMAGE_SIZE, Math.min(inner.width / 3, contentBottom - inner.y)) : 0;
         if (imageSize > 0) {
             Rectangle imageBox = new Rectangle(inner.x + inner.width - imageSize, inner.y, imageSize, imageSize);

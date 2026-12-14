@@ -28,6 +28,7 @@ final class FakeHttp implements Interceptor {
     final List<String> requestBodies = new ArrayList<>();
     private int status = 200;
     private String body = "";
+    private byte[] bytes;
     private String contentType = "application/json";
     private String retryAfter;
     private IOException failure;
@@ -39,6 +40,16 @@ final class FakeHttp implements Interceptor {
     FakeHttp respond(int status, String body) {
         this.status = status;
         this.body = body;
+        this.bytes = null;
+        this.failure = null;
+        return this;
+    }
+
+    /** Answers every request with these bytes (an image, say) and this content type. */
+    FakeHttp respondBytes(int status, byte[] bytes, String contentType) {
+        this.status = status;
+        this.bytes = bytes;
+        this.contentType = contentType;
         this.failure = null;
         return this;
     }
@@ -125,7 +136,9 @@ final class FakeHttp implements Interceptor {
                 .protocol(Protocol.HTTP_1_1)
                 .code(answerStatus)
                 .message("HTTP " + answerStatus)
-                .body(ResponseBody.create(MediaType.parse(contentType), answerBody));
+                .body(bytes != null && custom == null
+                        ? ResponseBody.create(MediaType.parse(contentType), bytes)
+                        : ResponseBody.create(MediaType.parse(contentType), answerBody));
         if (retryAfter != null) {
             response.header("Retry-After", retryAfter);
         }
