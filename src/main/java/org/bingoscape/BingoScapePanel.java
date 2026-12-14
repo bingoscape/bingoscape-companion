@@ -19,6 +19,7 @@ import org.bingoscape.ui.components.FlatButton;
 import org.bingoscape.ui.components.FullWidthPanel;
 import org.bingoscape.ui.components.Pill;
 import org.bingoscape.ui.components.ProgressBar;
+import org.apache.commons.text.StringEscapeUtils;
 
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -287,6 +288,7 @@ public class BingoScapePanel extends PluginPanel {
                                                           boolean isSelected, boolean cellHasFocus) {
                 super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
                 if (value instanceof EventData) {
+                    putClientProperty("html.disable", Boolean.TRUE);
                     setText(((EventData) value).getTitle());
                 }
                 styleCell(this, isSelected);
@@ -721,9 +723,11 @@ public class BingoScapePanel extends PluginPanel {
     private static void addInfoRow(JPanel container, String key, String value) {
         JPanel row = row();
         JLabel keyLabel = new JLabel(key);
+        keyLabel.putClientProperty("html.disable", Boolean.TRUE);
         keyLabel.setFont(FontManager.getRunescapeSmallFont());
         keyLabel.setForeground(BingoTheme.MUTED);
         JLabel valueLabel = new JLabel(value);
+        valueLabel.putClientProperty("html.disable", Boolean.TRUE);
         valueLabel.setFont(FontManager.getRunescapeSmallFont());
         valueLabel.setForeground(Color.WHITE);
         valueLabel.setHorizontalAlignment(SwingConstants.RIGHT);
@@ -876,7 +880,7 @@ public class BingoScapePanel extends PluginPanel {
         if (text == null) {
             return "";
         }
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
+        return StringEscapeUtils.escapeHtml4(text).replace("\n", "<br>");
     }
 
     private static String hex(Color color) {
