@@ -5,6 +5,7 @@ import net.runelite.client.ui.FontManager;
 import org.bingoscape.board.TileGate;
 import org.bingoscape.models.*;
 import org.bingoscape.ui.TileStatusStyle;
+import org.apache.commons.text.StringEscapeUtils;
 
 import javax.swing.*;
 import javax.swing.border.CompoundBorder;
@@ -67,6 +68,7 @@ public class BingoBoardWindow extends JFrame {
         titlePanel.setBorder(new EmptyBorder(0, 0, PADDING, 0));
         
         titleLabel = new JLabel(bingo.getTitle());
+        titleLabel.putClientProperty("html.disable", Boolean.TRUE);
         titleLabel.setFont(FontManager.getRunescapeBoldFont());
         titleLabel.setForeground(Color.WHITE);
         titleLabel.setHorizontalAlignment(SwingConstants.CENTER);
@@ -259,6 +261,7 @@ public class BingoBoardWindow extends JFrame {
         hiddenLabel.setFont(new Font(hiddenLabel.getFont().getName(), Font.BOLD, text.length() > 1 ? 12 : 24));
         panel.add(hiddenLabel, BorderLayout.CENTER);
 
+        panel.putClientProperty("html.disable", Boolean.TRUE);
         panel.setToolTipText(tooltip);
         return panel;
     }
@@ -296,7 +299,7 @@ public class BingoBoardWindow extends JFrame {
         if (plugin.getTileImageCache().isDownloadable(tile.getHeaderImage())) {
             loadTileImage(panel, tile, tileSize);
         } else {
-            JLabel titleLabel = new JLabel("<html><center>" + tile.getTitle() + "</center></html>", SwingConstants.CENTER);
+            JLabel titleLabel = new JLabel("<html><center>" + StringEscapeUtils.escapeHtml4(tile.getTitle()) + "</center></html>", SwingConstants.CENTER);
             titleLabel.setForeground(Color.WHITE);
             panel.add(titleLabel, BorderLayout.CENTER);
         }
@@ -330,7 +333,7 @@ public class BingoBoardWindow extends JFrame {
 
         // Title with weight
         tooltip.append("<div style='font-weight: bold; font-size: 12pt;'>")
-                .append(tile.getTitle())
+                .append(StringEscapeUtils.escapeHtml4(tile.getTitle()))
                 .append(" (")
                 .append(tile.getWeight())
                 .append(" XP)</div>");
@@ -338,7 +341,7 @@ public class BingoBoardWindow extends JFrame {
         // Description if available
         if (tile.getDescription() != null && !tile.getDescription().isEmpty()) {
             tooltip.append("<div style='margin-top: 5px;'>")
-                    .append(tile.getDescription())
+                    .append(StringEscapeUtils.escapeHtml4(tile.getDescription()))
                     .append("</div>");
         }
 
@@ -375,9 +378,9 @@ public class BingoBoardWindow extends JFrame {
             tooltip.append("<div style='margin-top: 5px;'><b>Goals:</b></div><ul style='margin-top: 2px; margin-left: 15px; padding-left: 0px;'>");
             for (Goal goal : tile.getGoals()) {
                 tooltip.append("<li>")
-                        .append(goal.getDescription())
+                        .append(StringEscapeUtils.escapeHtml4(goal.getDescription()))
                         .append(": ")
-                        .append(goal.getTargetValue())
+                        .append(StringEscapeUtils.escapeHtml4(String.valueOf(goal.getTargetValue())))
                         .append("</li>");
             }
             tooltip.append("</ul>");
@@ -518,7 +521,7 @@ public class BingoBoardWindow extends JFrame {
 
     private void handleImageLoadError(JPanel panel, JLabel imageLabel, Tile tile) {
         SwingUtilities.invokeLater(() -> {
-            imageLabel.setText("<html><center>" + tile.getTitle() + "</center></html>");
+            imageLabel.setText("<html><center>" + StringEscapeUtils.escapeHtml4(tile.getTitle()) + "</center></html>");
             imageLabel.setIcon(null);
             imageLabel.setForeground(Color.WHITE);
             panel.revalidate();
@@ -609,7 +612,7 @@ public class BingoBoardWindow extends JFrame {
         infoPanel.setBackground(ColorScheme.DARKER_GRAY_COLOR);
 
         // Title
-        JLabel titleLabel = new JLabel("<html><h2 style='margin: 0;'>" + tile.getTitle() + "</h2></html>");
+        JLabel titleLabel = new JLabel("<html><h2 style='margin: 0;'>" + StringEscapeUtils.escapeHtml4(tile.getTitle()) + "</h2></html>");
         titleLabel.setFont(FontManager.getRunescapeBoldFont());
         titleLabel.setForeground(Color.WHITE);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -713,6 +716,7 @@ public class BingoBoardWindow extends JFrame {
         if (plugin.getTileImageCache().isDownloadable(tile.getHeaderImage())) {
             // Create a label with loading state
             JLabel imageLabel = new JLabel("Loading...");
+            imageLabel.putClientProperty("html.disable", Boolean.TRUE);
             imageLabel.setHorizontalAlignment(JLabel.CENTER);
             imageLabel.setVerticalAlignment(JLabel.CENTER);
             imageLabel.setForeground(Color.LIGHT_GRAY);
